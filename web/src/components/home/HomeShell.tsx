@@ -2,6 +2,7 @@ import { PortalContainer } from '../../productRoot';
 import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import RiKanbanView from 'open-design-ui/icons/kanban-view';
 import RiAwardLine from 'open-design-ui/icons/award-line';
+import RiArticleLine from 'open-design-ui/icons/article-line';
 import RiBookOpenLine from 'open-design-ui/icons/book-open-line';
 import RiChat3Line from 'open-design-ui/icons/chat-3-line';
 import RiCloudLine from 'open-design-ui/icons/cloud-line';
@@ -130,6 +131,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
     { id: 'assets', label: t.app.assets, icon: RiMultiImageLine },
     { id: 'mcp', label: t.app.mcp, icon: RiPlugLine },
     { id: 'plugins', label: t.app.plugins, icon: RiPuzzleLine },
+    { id: 'analysis', label: t.app.analysis, icon: RiArticleLine },
   ];
 
   const communityNav: Array<{ id: HomeTab; label: string; icon: typeof RiBookOpenLine }> = [

@@ -20,6 +20,9 @@ export const McpPage = lazyWithRetry(() => import('../pages/McpPage'), { name: '
 export const PluginsPage = lazyWithRetry(() => import('../pages/PluginsPage'), {
   name: 'PluginsPage',
 });
+export const AnalysisPage = lazyWithRetry(() => import('../pages/AnalysisPage'), {
+  name: 'AnalysisPage',
+});
 export const UsagePage = lazyWithRetry(() => import('../pages/UsagePage'), { name: 'UsagePage' });
 export const CommunityPage = lazyWithRetry(() => import('../pages/CommunityPage'), {
   name: 'CommunityPage',
@@ -62,6 +65,7 @@ const HOME_TAB_PRELOADERS: Record<HomeTab, () => Promise<void>> = {
   assets: AssetsPage.preload,
   mcp: McpPage.preload,
   plugins: PluginsPage.preload,
+  analysis: AnalysisPage.preload,
   pricing: PricingPage.preload,
   usage: UsagePage.preload,
   academy: CommunityPage.preload,

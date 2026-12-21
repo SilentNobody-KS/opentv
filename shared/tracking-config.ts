@@ -66,6 +66,7 @@ export const OPENTV_TRACKING_PAGES = [
   'assets',
   'mcp',
   'plugins',
+  'analysis',
   'pricing',
   'usage',
   'settings',
@@ -444,6 +445,7 @@ export function resolveTrackingPage(pathname?: string | null): OpenTvTrackingPag
       seg === 'skills' ||
       seg === 'assets' ||
       seg === 'plugins' ||
+      seg === 'analysis' ||
       seg === 'pricing' ||
       seg === 'usage'
     ) {

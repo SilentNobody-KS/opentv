@@ -71,6 +71,7 @@ export const en = {
     assets: 'Assets',
     mcp: 'Connect apps',
     plugins: 'Plugins',
+    analysis: 'Project Analysis',
     community: 'Community',
     academy: 'Academy',
     featured: 'Templates',

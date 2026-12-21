@@ -70,6 +70,7 @@ export const zh = {
     assets: '资产',
     mcp: '连接应用',
     plugins: '插件扩展',
+    analysis: '项目分析',
     community: '社区',
     academy: '学院',
     featured: '模板库',
