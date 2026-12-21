@@ -130,7 +130,9 @@ async function callLinkLlmJson(
       if (!res.content?.trim()) {
         throw new Error(`Empty response from ${model}`);
       }
-      return { data: extractJsonObject(res.content), modelUsed: `opendesign:${model}` };
+      const used = res.providerId && res.providerId !== 'opendesign-account'
+        ? res.modelId : `opendesign:${model}`;
+      return { data: extractJsonObject(res.content), modelUsed: used };
     } catch (error) {
       lastError = error;
     }

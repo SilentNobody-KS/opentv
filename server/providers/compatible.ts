@@ -69,8 +69,30 @@ type CatalogRequest = {
 
 const retryDelays = [5000, 10_000, 20_000, 40_000, 80_000];
 
-type CatalogResponse = { status: number; ok: boolean; data?: Array<{ id?: string }> };
+type CatalogRow = {
+  id?: string;
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+  meta?: { capabilities?: string[] };
+  input_modalities?: string[];
+  categories?: string[];
+  modality?: string;
+};
+
+type CatalogResponse = { status: number; ok: boolean; data?: CatalogRow[] };
 type CatalogFlight = { waiters: number; request: Promise<CatalogResponse>; controller: AbortController; previewOnly: boolean; manual: boolean };
+
+// An OpenAI-compatible endpoint (llama.cpp / OpenRouter / Gemini etc.) may advertise
+// the model's own input modalities. A multimodal model that accepts images must be
+// exposed as a vision-capable descriptor instead of being forced into the text bucket.
+function rowAcceptsImages(row: CatalogRow | undefined): boolean {
+  if (!row) return false;
+  const arch = row.architecture?.input_modalities ?? row.input_modalities ?? [];
+  const caps = row.meta?.capabilities ?? [];
+  const catCaps = row.categories ?? [];
+  return [...arch, ...caps, ...catCaps].some((m) =>
+    typeof m === 'string' && /image|vision|multimodal|vlm/i.test(m),
+  );
+}
 const pending = new Map<string, CatalogFlight>();
 const failures = new Map<string, { count: number; retryAt: number }>();
 
@@ -260,12 +282,17 @@ export async function listCompatibleModels(opts: CatalogRequest & {
   const results = new Map<string, ModelDescriptor>();
   const ark = isArkProvider(opts.providerId, opts.baseUrl);
   for (const custom of opts.customModels ?? []) {
+    const customAcceptsImages = rowAcceptsImages(custom);
+    const customVision = custom.modality === 'text' && customAcceptsImages;
     results.set(custom.id, {
       ...custom,
       ...(ark && custom.modality === 'image' && arkImageFeatures(custom.id, custom)),
       ...(custom.modality === 'audio' && speechFeatures(custom.id, ark, custom)),
       ...(custom.modality === 'video' && isArkVideoModel(opts.providerId, opts.baseUrl, custom.id) &&
         arkVideoFeatures(custom.id, custom)),
+      ...(customVision && !custom.categories?.includes('VISION')
+        ? { categories: [...(custom.categories ?? []), 'VISION'] }
+        : {}),
       providerId: opts.providerId,
       providerKind: 'openai-compatible',
     });
@@ -282,11 +309,15 @@ export async function listCompatibleModels(opts: CatalogRequest & {
       if (!id || results.has(id)) continue;
       const lower = id.toLowerCase();
       const video = isArkVideoModel(opts.providerId, opts.baseUrl, id) ? arkVideoFeatures(id) : undefined;
+      const acceptsImages = rowAcceptsImages(row);
       const modality = video ? 'video' : /tts|speech|audio/.test(lower) || nonSpeech.test(id)
         ? 'audio'
         : /dall-e|image|flux|sdxl|gpt-image|(?:^|\/)(?:doubao-)?seedream(?:[-.]|$)/.test(lower)
           ? 'image'
           : 'text';
+      // Vision-capable chat models keep the text bucket for chat completion but carry a
+      // multimodal flag so the voice companion / canvas can route screenshots to them.
+      const visionCapable = modality === 'text' && acceptsImages;
       results.set(id, {
         id,
         name: id,
@@ -296,6 +327,7 @@ export async function listCompatibleModels(opts: CatalogRequest & {
         modality,
         categories: video?.supportedModes.map((mode) => mode.toUpperCase()) ??
           [modality === 'image' ? 'TEXT-TO-IMAGE' : 'LLM'],
+        ...(visionCapable ? { categories: ['LLM', 'VISION'] } : {}),
         ...(modality === 'audio' && speechFeatures(id, ark)),
         ...(ark && modality === 'image' && arkImageFeatures(id)),
         ...video,
@@ -322,6 +354,7 @@ export interface CompatibleTextOptions {
   temperature?: number;
   maxTokens?: number;
   stream?: boolean;
+  disableThinking?: boolean;
   responseFormat?: { type: 'json_object' | 'text' };
   onDelta?: (delta: string) => void | Promise<void>;
   onReasoningDelta?: (delta: string) => void | Promise<void>;
@@ -403,6 +436,9 @@ export async function generateCompatibleText(opts: CompatibleTextOptions, reques
       ...(opts.maxTokens !== undefined ? { max_tokens: opts.maxTokens } : {}),
       ...(opts.responseFormat ? { response_format: opts.responseFormat } : {}),
       ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
+      // llama.cpp 本地模型默认开启思考链，正文会被压进 reasoning_content；
+      // 关闭思考，保证 onDelta / 非流式 content 拿到的是面向用户的正文。
+      ...(opts.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     }),
     redirect: isOpenCodeGo ? 'error' : opts.redirect,
     signal: opts.signal ?? AbortSignal.timeout(120_000),

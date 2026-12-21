@@ -164,6 +164,7 @@ export interface TextGenerationRequest {
   maxTokens?: number;
   stream?: boolean;
   responseFormat?: { type: 'json_object' | 'text' };
+  disableThinking?: boolean;
   onDelta?: (delta: string) => void | Promise<void>;
   onReasoningDelta?: (delta: string) => void | Promise<void>;
   signal?: AbortSignal;
@@ -2662,11 +2663,55 @@ export class ProviderService {
   }
 
   async generateAdaptationText(opts: Pick<Parameters<typeof generateOpenDesignText>[0],
-    'model' | 'messages' | 'temperature' | 'maxTokens' | 'signal'>) {
-    const scope = await this.getOpenDesignScopeOptions();
-    const enabled = (await this.listProviders()).some(p => p.enabled && p.kind === 'opendesign-account');
-    if (!enabled) throw new Error('请先在设置中启用 OpenDesign。');
-    return generateOpenDesignText({ ...opts, ...scope });
+    'model' | 'messages' | 'temperature' | 'maxTokens' | 'signal'>): Promise<TextGenerationResult> {
+    const providers = await this.listProviders();
+    const accountEnabled = providers.some(p => p.enabled && p.kind === 'opendesign-account');
+
+    // 官方账号渠道可用且已登录：优先走 OpenDesign 账号模型（保持原有计费/目录行为）。
+    if (accountEnabled) {
+      const scope = await this.getOpenDesignScopeOptions();
+      // fail-open: 账号状态查询失败时不阻断文本生成，交由下方 BYOK 回退兜底。
+      const status = await getOpenDesignAccountStatus(false, scope).catch(() => null);
+      if (status?.signedIn) {
+        const official = await generateOpenDesignText({ ...opts, ...scope });
+        return {
+          ...official,
+          modelId: opts.model,
+          providerId: 'opendesign-account',
+          estimatedCostUsd: 0,
+        };
+      }
+    }
+
+    // 账号未登录/不可用时，回退到已配置的 BYOK 文本渠道（自带 Key 的兼容网关 / AtlasCloud），
+    // 不再强制要求 OpenDesign 登录；模型目录里挑第一个可用文本模型。
+    // fail-open: 目录拉取失败时按空目录处理，由调用方的默认模型解析兜底。
+    const catalog = await this.listModels({ modality: 'text', signal: opts.signal }).catch(() => []);
+    const byok = catalog
+      .filter(m => m.providerKind !== 'opendesign-account' && m.available !== false)
+      .sort((a, b) => Number(b.featured ?? false) - Number(a.featured ?? false));
+    const pick = byok[0];
+    if (!pick) {
+      throw new Error('未登录 OpenDesign，且没有可用的自带 Key 文本渠道。请在设置中登录 OpenDesign，或为兼容网关 / AtlasCloud 配置 API Key。');
+    }
+    const res = await this.generateText({
+      model: pick.id,
+      providerId: pick.providerId,
+      messages: opts.messages as TextGenerationRequest['messages'],
+      temperature: opts.temperature,
+      maxTokens: opts.maxTokens,
+      responseFormat: { type: 'json_object' },
+      signal: opts.signal,
+    });
+    return {
+      finishReason: res.finishReason,
+      content: res.content,
+      usage: res.usage,
+      toolCalls: res.toolCalls,
+      modelId: res.modelId,
+      providerId: res.providerId,
+      estimatedCostUsd: res.estimatedCostUsd,
+    };
   }
 
   async reviewOpenDesignFrames({ system, prompt, images, signal }: FrameReviewRequest): Promise<string> {
@@ -2785,6 +2830,7 @@ export class ProviderService {
         maxTokens: req.maxTokens,
         stream: req.stream,
         responseFormat: req.responseFormat,
+        disableThinking: req.disableThinking,
         onDelta: req.onDelta,
         onReasoningDelta: req.onReasoningDelta,
         signal: req.signal,

@@ -1017,7 +1017,10 @@ async function resolvePlannerProviderTarget(
     const isUsable = (p: (typeof providerList)[number] | undefined): boolean => {
       if (!p || !p.enabled) return false;
       if (p.kind === 'opendesign-account') return signedIn;
-      return Boolean(p.hasApiKey) && (p.kind === 'openai-compatible' || p.kind === 'atlascloud');
+      // 本地 openai-compatible 端点（如本机 llama.cpp）不要求 API Key，baseUrl 在位即可用；
+      // 云端 BYOK 渠道才要求 hasApiKey。
+      if (p.kind === 'openai-compatible') return Boolean(p.baseUrl?.trim());
+      return Boolean(p.hasApiKey) && p.kind === 'atlascloud';
     };
 
     const trimmedSpec = modelSpec?.trim() || '';

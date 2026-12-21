@@ -83,7 +83,9 @@ export async function availableReader(providers: ProviderService): Promise<boole
   try {
     // Use the current workspace's filtered catalog. Plan names are not a capability check.
     const models = await providers.listModels({ modality: 'text', signal: AbortSignal.timeout(12_000) });
-    return models.some(m => m.id === 'opendesign:' + READER && m.available !== false);
+    return models.some(m => m.id === 'opendesign:' + READER && m.available !== false) ||
+      // BYOK 渠道（兼容网关等）也可作为视频拆解 reader，不强制官方账号模型。
+      models.some(m => m.providerKind !== 'opendesign-account' && m.available !== false);
   } catch {
     return false;
   }

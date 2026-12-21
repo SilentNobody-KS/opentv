@@ -120,7 +120,7 @@ export const MUTATING_VERBS = new Set<FreefallCommand['verb']>([
 ]);
 
 export const DEFAULT_VISION_MODEL_SPEC =
-  process.env.OPENTV_FREEFALL_MODEL || 'provider:opendesign-account:opendesign:deepseek-v4-flash-vision-exp';
+  process.env.OPENTV_FREEFALL_MODEL || 'provider:local-locmodel:qwen36-vl';
 
 export const BUILTIN_LOCAL_VISION_SPEC = `builtin-local:${BUILTIN_LOCAL_VLM_MODEL_ID}`;
 
@@ -280,12 +280,14 @@ export async function listAvailableVisionModels(
       const byokProviders = providerList.filter(
         (p) =>
           (p.kind === 'openai-compatible' || p.kind === 'atlascloud') &&
-          p.enabled &&
-          p.hasApiKey,
+          p.enabled,
       );
       for (const p of byokProviders) {
         const pModels = textModels.filter((m) => m.providerId === p.id);
-        const visionSubset = pModels.filter((m) => LIKELY_VISION_RE.test(`${m.id} ${m.name}`));
+        const visionSubset = pModels.filter(
+          (m) => LIKELY_VISION_RE.test(`${m.id} ${m.name}`) ||
+            (Array.isArray(m.categories) && m.categories.includes('VISION')),
+        );
         const chosen = (visionSubset.length > 0 ? visionSubset : pModels)
           .map((m) => {
             const { rank, note } = getVisionModelRank(m.id, isZh);
@@ -1071,7 +1073,8 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
           let sawDelta = false;
           const genRes = await input.providers.generateText({
             providerId: target.providerId, model: target.modelId, requireExactProvider: true,
-            messages: multimodalMessages as unknown as ChatMessage[], temperature: 0.1, maxTokens: 420, stream: true,
+            messages: multimodalMessages as unknown as ChatMessage[], temperature: 0.1, maxTokens: 420,
+            stream: true, disableThinking: true,
             onDelta: (delta) => { if (delta) { sawDelta = true; feedDelta(delta); } },
             signal: AbortSignal.any([streamAbort.signal, AbortSignal.timeout(30_000)]),
           });
