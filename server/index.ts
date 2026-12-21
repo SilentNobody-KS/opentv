@@ -3606,6 +3606,23 @@ export async function createServer(
   }));
   registerExamplePreviews(app);
 
+  // Project analysis report embedded in the UI via iframe. Serve the single-file
+  // report from the repo root ahead of the SPA fallback so it does not resolve
+  // back to the frontend entry.
+  app.get('/project-analysis', async (c) => {
+    const reportPath = path.join(REPO_ROOT, 'OpenTV-项目分析.html');
+    if (!existsSync(reportPath)) return c.text('Analysis report not found', 404, { 'Cache-Control': 'no-store' });
+    const report = await readFile(reportPath, 'utf8');
+    return new Response(report, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob: data: https:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
+        'Cache-Control': 'no-store',
+      },
+    });
+  });
+
   // ==================== STATIC WEB UI & SPA FALLBACK ====================
 
   let packagedHtml: string | undefined;

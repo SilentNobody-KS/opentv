@@ -35,7 +35,7 @@ export function rendererPolicy(template: string, collector?: string | null, dshE
     "media-src 'self' blob: data: https:",
     "connect-src 'self' blob: data: " + [...connections].join(' '),
     "worker-src 'self' blob:",
-    "object-src 'none'", "frame-src 'none'", "frame-ancestors " + (dshEmbed ? dshFrameAncestors() : "'none'"),
+    "object-src 'none'", "frame-src 'self'", "frame-ancestors " + (dshEmbed ? dshFrameAncestors() : "'none'"),
     "base-uri 'none'", "form-action 'self'",
   ].join('; ');
 }
