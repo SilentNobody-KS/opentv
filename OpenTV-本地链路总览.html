@@ -1,0 +1,151 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenTV 本地模型链路总览</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg2:#161b22; --bg3:#1f2630; --line:#2b3340;
+    --text:#e6edf3; --muted:#9aa7b4; --accent:#3fb6ff; --ok:#35c48d; --warn:#f0a33a; --bad:#ef6b6b;
+    --chip:#222b36;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;line-height:1.6;padding:28px 20px 60px}
+  .wrap{max-width:1080px;margin:0 auto}
+  header h1{font-size:24px;letter-spacing:.5px}
+  header .sub{color:var(--muted);font-size:13px;margin-top:6px}
+  .meta{margin-top:10px;display:flex;flex-wrap:wrap;gap:10px}
+  .chip{background:var(--chip);border:1px solid var(--line);border-radius:14px;padding:3px 12px;font-size:12px;color:var(--muted)}
+  section{margin-top:28px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:20px}
+  h2{font-size:16px;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+  h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  td code{background:#0b0e12;border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:#c9e6ff}
+  .tag{display:inline-block;border-radius:10px;padding:1px 9px;font-size:12px}
+  .tag.ok{color:var(--ok);background:rgba(53,196,141,.12)}
+  .tag.warn{color:var(--warn);background:rgba(240,163,58,.12)}
+  .tag.bad{color:var(--bad);background:rgba(239,107,107,.12)}
+  .flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+  .card{background:var(--bg3);border:1px solid var(--line);border-radius:12px;padding:15px}
+  .card h3{font-size:13px;margin-bottom:8px;color:var(--accent)}
+  .card p{font-size:12.5px;color:var(--muted)}
+  ul{list-style:none}
+  ul li{padding:8px 0 8px 22px;position:relative;font-size:13px;border-bottom:1px dashed var(--line)}
+  ul li:last-child{border-bottom:none}
+  ul li::before{content:"▸";position:absolute;left:0;color:var(--accent)}
+  .note{margin-top:14px;font-size:12.5px;color:var(--muted);background:var(--bg3);border-left:3px solid var(--warn);padding:10px 14px;border-radius:0 10px 10px 0}
+  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;font-size:13px}
+  .kv dt{color:var(--muted)}
+  .kv dd{color:var(--text)}
+  footer{margin-top:30px;color:var(--muted);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>OpenTV 本地模型链路总览</h1>
+    <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
+    <div class="meta">
+      <span class="chip">生成时间：2026-12-21 17:53</span>
+      <span class="chip">工程目录：D:\项目\openTV</span>
+      <span class="chip">作品目录：D:\OpenTVProjects</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、本地链路现状（实测）</h2>
+    <table>
+      <thead>
+        <tr><th>环节</th><th>本地端点 / 模型</th><th>状态</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>对话 / 看图大脑</td>
+          <td><code>qwen36-vl</code> · 本机 35B 多模态（8080）</td>
+          <td><span class="tag ok">已接通</span></td>
+          <td>OpenTV 目录内识别为「Qwen3.6-35B 本地多模态（看图+对话）」，带 VISION 标签；默认视觉模型已指本地。</td>
+        </tr>
+        <tr>
+          <td>出图</td>
+          <td><code>local/minimax-h3-image</code> · FreeVideo（8189）</td>
+          <td><span class="tag ok">已切本地</span></td>
+          <td>默认出图模型走本地 FreeVideo；云端出图模型不再作为默认。</td>
+        </tr>
+        <tr>
+          <td>视频生成</td>
+          <td><code>local/minimax-h3-fl2va</code> · FreeVideo（8189）</td>
+          <td><span class="tag ok">已切本地</span></td>
+          <td>支持文生视频、首尾帧；另有多图参考 <code>local/minimax-h3-ref2va</code>。</td>
+        </tr>
+        <tr>
+          <td>OpenTV 画布台</td>
+          <td>本地服务（41730）</td>
+          <td><span class="tag ok">在线</span></td>
+          <td>画布编排、AI 导演拆镜、角色一致性锁、多版本 take、FFmpeg 出片。</td>
+        </tr>
+        <tr>
+          <td>配音 / TTS</td>
+          <td>云端语音模型（默认）</td>
+          <td><span class="tag warn">本地未接</span></td>
+          <td>本机暂无本地 TTS 引擎，暂保留云端默认；后续需要再补本地配音链路。</td>
+        </tr>
+        <tr>
+          <td>语音识别（STT）</td>
+          <td>本机暂无识别权重</td>
+          <td><span class="tag warn">搁置</span></td>
+          <td>按当前安排先不接入；需要时可在设置页下载流式识别模型，或外接已有本地识别端点。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、显存互斥规则（12GB 显存）</h2>
+    <div class="flow">
+      <div class="card">
+        <h3>聊天 / 看图模式</h3>
+        <p>大模型驻留，出片引擎让出显存。此时对话与看图由本机 35B 处理，响应受纯 CPU 推理影响，单次回答偏慢属正常。</p>
+      </div>
+      <div class="card">
+        <h3>出图 / 出片模式</h3>
+        <p>出片引擎占显存时，守护脚本先结束本地大模型让出显存，避免显存挤爆导致推理速度坍塌。</p>
+      </div>
+      <div class="card">
+        <h3>空闲回拉</h3>
+        <p>出片引擎空闲满约 90 秒后，守护脚本自动重新拉起本地大模型，回到聊天模式，无需手动操作。</p>
+      </div>
+    </div>
+    <div class="note">
+      关键约束：本机显卡 12GB 显存，35B 本体在内存中（约 16.7GB），不能让大模型与出片引擎同时满负载；此前大模型被挤到不足 0.5 token/秒，让出显存后恢复到约 6 token/秒。守护脚本已在后台运行并加入开机自启。
+    </div>
+  </section>
+
+  <section>
+    <h2>三、关键配置位置</h2>
+    <dl class="kv">
+      <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
+      <dt>守护脚本</dt><dd><code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code>，日志同目录 <code>gpu-dual-mode-guard.log</code></dd>
+      <dt>OpenTV 启动</dt><dd><code>D:\项目\openTV\启动短剧画布台.bat</code>，已挂开机启动项</dd>
+      <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台与显存守护两条登记</dd>
+      <dt>Git 远端</dt><dd>个人 fork：<code>https://github.com/SilentNobody-KS/opentv.git</code>，本地提交已推送</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>四、待办清单</h2>
+    <ul>
+      <li>语音识别（STT）：暂搁置；需要时下载流式识别模型或外接本地识别端点。</li>
+      <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
+      <li>显存守护阈值：可按实际出片时长与响应速度，在守护脚本参数里调整让位 / 回拉等待秒数。</li>
+      <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
+      <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
+    </ul>
+  </section>
+
+  <footer>本页为本地静态 HTML，暗色主题，无外部脚本依赖；双击即可在默认浏览器（Chrome）打开。</footer>
+</div>
+</body>
+</html>
