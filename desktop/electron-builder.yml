@@ -37,7 +37,7 @@ extraResources:
     to: app-server/skills
   - from: ../scripts/local-h3
     to: app-server/scripts/local-h3
-    filter: [doctor-h3.mjs, display.mjs, fl2va.json, weights.mjs]
+    filter: [doctor-h3.mjs, display.mjs, fl2va.json, tela-probe.mjs, weights.mjs]
   - from: ../server/scripts
     to: app-server/server/scripts
   - from: ../web/dist
@@ -77,9 +77,14 @@ mac:
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # Sign the canonical framework and native modules once. The Python data
+  # archive and symlink aliases are sealed by the enclosing bundle.
+  signIgnore:
+    - '/app-server/resolver/_internal/(base_library\.zip$|Python$|Python\.framework/(Python$|Versions/Current/))'
   binaries:
     - Contents/Resources/app-server/media/ffmpeg
     - Contents/Resources/app-server/media/ffprobe
+    - Contents/Resources/app-server/resolver/yt-dlp_macos
     - Contents/Resources/app-server/connector/vela
     - Contents/Resources/app-server/h3/h3
   gatekeeperAssess: false

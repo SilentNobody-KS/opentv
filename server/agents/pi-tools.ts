@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AspectRatio, CanvasNode } from '../../shared/types.ts';
+import { previewToolResult } from './turn-progress.ts';
 import { storedAsset } from '../projects/asset-paths.ts';
 import { createLocalPathRedactor } from '../projects/archive.ts';
 import {
@@ -252,7 +253,7 @@ async function toResult(
   sanitize: Awaited<ReturnType<typeof resultSanitizer>>,
 ): Promise<OpenTvToolResult> {
   const data = payload.structuredContent ?? {};
-  const text = payload.isError && data.code !== 'node_validation_error'
+  let text = payload.isError && data.code !== 'node_validation_error'
     ? sanitize(payload.content.map(part => part.text).join('\n'))
     : JSON.stringify(data, (key, value) => {
         // Tool previews live in session history, shared across both API mounts.
@@ -261,6 +262,11 @@ async function toResult(
         if (typeof value !== 'boolean' && secretField.test(key)) return '[redacted]';
         return typeof value === 'string' ? sanitize(value, key) : value;
       });
+  // Without a bound turn there is no paging layer. Keep oversized tool
+  // responses valid JSON and only summarize content after redaction.
+  if (!payload.isError && text.length > maxText) {
+    text = JSON.stringify({ ...previewToolResult(name, JSON.parse(text), text.length), truncated: true });
+  }
   const result: OpenTvToolResult = {
     content: [{ type: 'text', text: text.length > maxText
       ? text.slice(0, maxText) + '\n[Result truncated. Request a smaller selection or a single node.]'

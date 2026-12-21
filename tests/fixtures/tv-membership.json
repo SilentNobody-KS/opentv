@@ -1,0 +1,173 @@
+{
+  "plans": [
+    {
+      "tier": "pro",
+      "name": "Pro",
+      "queue": "standard",
+      "tone": "neutral"
+    },
+    {
+      "tier": "max",
+      "name": "Max",
+      "queue": "fast",
+      "tone": "green"
+    },
+    {
+      "tier": "ultra_200",
+      "name": "Ultra",
+      "queue": "fast",
+      "tone": "neutral"
+    }
+  ],
+  "models": [
+    {
+      "id": "example-standard",
+      "name": "Seedance 2.6",
+      "isNew": true,
+      "referenceExample": {
+        "referenceSeconds": 4,
+        "durationSeconds": 5
+      }
+    }
+  ],
+  "campaign": {
+    "id": "example-launch",
+    "title": "Seedance 2.6 上线",
+    "subtitle": "按量充值不参与本活动。",
+    "startsAt": "2026-12-18T00:00:00+08:00",
+    "endsBefore": "2026-12-25T00:00:00+08:00",
+    "models": [
+      "example-standard"
+    ],
+    "terms": [
+      {
+        "tier": "pro",
+        "model": "example-standard",
+        "discountPercent": 50,
+        "discountDays": 7
+      },
+      {
+        "tier": "max",
+        "model": "example-standard",
+        "discountPercent": 50,
+        "discountDays": 7
+      },
+      {
+        "tier": "ultra_200",
+        "model": "example-standard",
+        "discountPercent": 50,
+        "discountDays": 7
+      }
+    ]
+  },
+  "outputExamples": [
+    {
+      "name": "Seedance 2.6",
+      "specification": "720p",
+      "unit": "second",
+      "microsPerUnit": 264384,
+      "model": "example-standard",
+      "details": "参考视频 4 秒 · 生成 5 秒 · 16:9 · 24 fps"
+    },
+    {
+      "name": "Seedance 2.5",
+      "specification": "720p",
+      "unit": "second",
+      "microsPerUnit": 138240,
+      "details": "参考视频 · 生成 5 秒"
+    },
+    {
+      "name": "MAGI-2",
+      "specification": "1080p",
+      "unit": "second",
+      "microsPerUnit": 48000,
+      "details": "5 秒 · 原生音频 · 无视频输入"
+    },
+    {
+      "name": "HappyWan",
+      "specification": "720p",
+      "unit": "second",
+      "microsPerUnit": 82513,
+      "otherSpecs": [
+        {
+          "specification": "480p",
+          "microsPerUnit": 41256,
+          "details": "5 秒起计费"
+        },
+        {
+          "specification": "1080p",
+          "microsPerUnit": 165025,
+          "details": "5 秒起计费"
+        }
+      ],
+      "details": "5 秒起计费"
+    },
+    {
+      "name": "Kling 4.5",
+      "specification": "480p",
+      "unit": "second",
+      "microsPerUnit": 55600,
+      "otherSpecs": [
+        {
+          "specification": "1080p",
+          "microsPerUnit": 208300,
+          "details": "5 秒起计费"
+        }
+      ],
+      "details": "5 秒起计费"
+    },
+    {
+      "name": "Nano Banana 3",
+      "specification": "1K",
+      "unit": "image",
+      "microsPerUnit": 33600,
+      "otherSpecs": [
+        {
+          "specification": "2K",
+          "microsPerUnit": 50400
+        },
+        {
+          "specification": "4K",
+          "microsPerUnit": 113000
+        },
+        {
+          "specification": "8K",
+          "microsPerUnit": 340200
+        }
+      ]
+    },
+    {
+      "name": "GPT Image 2.6",
+      "specification": "1K",
+      "details": "Flare · 中画质 · $0.014536/张",
+      "unit": "image",
+      "microsPerUnit": 14536
+    },
+    {
+      "name": "Seedream 5.5",
+      "specification": "1K",
+      "unit": "image",
+      "microsPerUnit": 20000,
+      "otherSpecs": [
+        {
+          "specification": "2K",
+          "microsPerUnit": 35000,
+          "details": "画幅 1:1"
+        }
+      ],
+      "details": "画幅 1:1"
+    },
+    {
+      "name": "Seedream 5.0",
+      "specification": "2K",
+      "unit": "image",
+      "microsPerUnit": 35000,
+      "otherSpecs": [
+        {
+          "specification": "1K",
+          "microsPerUnit": 35000
+        }
+      ]
+    }
+  ]
+}

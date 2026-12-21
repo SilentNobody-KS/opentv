@@ -2,7 +2,6 @@ import { pickAndSaveAccountModel } from './account-picker.ts';
 import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { ApiError, pollJob } from '../../web/src/api/job-poll.ts';
 import { OPENTV_MCP_TOOL_MAP } from '../../server/mcp/tools.ts';
-import { ModelUnavailableError, NoAccountModelError } from '../../server/providers/store.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -26,7 +25,8 @@ import { extractProjectEntities } from '../../server/projects/entities.ts';
 import { TemplateStore } from '../../server/projects/templates.ts';
 import { ProjectStore } from '../../server/projects/store.ts';
 import { clearOpenDesignCaches, getAccountBalanceUsd } from '../../server/providers/opendesign.ts';
-import { createWorkflowProviderAdapter, loadLocalEnvOnce, ProviderService } from '../../server/providers/store.ts';
+import { createWorkflowProviderAdapter, loadLocalEnvOnce, ModelUnavailableError, NoAccountModelError, ProviderService } from '../../server/providers/store.ts';
+import { checkDirectorBilling } from './director-tracking.ts';
 import { WorkflowExecutor } from '../../server/workflows/executor.ts';
 import { classifyNodeError } from '../../web/src/utils/monetization.ts';
 
@@ -261,12 +261,12 @@ test('saved agents drop incompatible models only when falling back to Native', a
   }
 });
 
+test('director 402 retains the resolved default platform model', async t => checkDirectorBilling(t, await fixture(t)));
+
 test('legacy canvas provider pins and extraction honor the preferred Link text model', async t => {
   const { signIn, providers, store, project, canvas, state } = await fixture(t);
   await signIn();
-  const settings = await providers.updateUserSettings({
-    defaultAgent: { agentId: 'builtin' }, defaultModels: { text: 'opendesign:two' },
-  });
+  const settings = await providers.updateUserSettings({ defaultAgent: { agentId: 'builtin' }, defaultModels: { text: 'opendesign:two' } });
   assert.equal(settings.defaultAgent?.agentId, 'opentv-native');
   const gateway = createWorkflowProviderAdapter(providers);
   const executor = new WorkflowExecutor(store, gateway);

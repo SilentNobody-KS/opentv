@@ -41,6 +41,7 @@ export function requirePublisher(value: unknown) {
   if (!names.length || !names.every(name => typeof name === 'string' && name.trim() && !/[*?]/.test(name))) {
     throw new Error('Missing update signing publisher');
   }
+  return names as string[];
 }
 
 export function manualInstaller(channel: UpdateChannel, platform: NodeJS.Platform, arch: NodeJS.Architecture) {

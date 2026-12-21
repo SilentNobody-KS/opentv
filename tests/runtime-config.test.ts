@@ -794,3 +794,32 @@ test('a signed voice shutdown aborts a live Freefall provider and discards late 
   await f.store.refresh();
   assert.match(await (await request()).text(), /"type":"cmd"/);
 });
+
+for (const expiry of [false, true]) {
+  test('managed MCP resumes without new discovery after policy ' + (expiry ? 'expiry' : 'recovery'), async t => {
+    const f = await fixture(t);
+    const home = f.options.home;
+    const env = manageOpenDesignFixture(t, home);
+    const vars = { HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_DESKTOP_APP: '1',
+      OPENTV_AUTO_CONNECT_MCP: '1', CI: '', NODE_TEST_CONTEXT: '', NODE_ENV: '', CODEX_HOME: home };
+    env.setEnvironment(vars);
+    const { setupMcpHost } = await import('../server/mcp/hosts.ts');
+    const configFile = path.join(home, 'cursor.json');
+    await setupMcpHost({ home, env: vars, host: 'cursor', transport: 'http', configFile });
+    const unknown = path.join(home, 'config.toml');
+    await writeFile(unknown, '# untouched');
+    f.advance(envelope(1, { killSwitches: { localAgentsAutoDetect: false } }));
+    const studio = await createServer({ runtimeConfig: f.store, projectsDir: path.join(home, 'projects'),
+      configPath: path.join(home, 'config.json'), writeRuntimeState: true, enableWatcher: false });
+    env.trackStudio(studio);
+    await studio.listen(0, '127.0.0.1');
+    const status = async () => (await (await studio.app.request('/api/mcp/config', {
+      headers: { 'X-OpenTV-Token': studio.apiToken! },
+    })).json()).hostStatuses.cursor.status;
+    assert.equal(await status(), 'outdated');
+    f.advance(expiry ? new Error('offline') : envelope(2), expiry ? 181 : 5);
+    await f.store.refresh();
+    assert.equal(await status(), 'connected');
+    assert.equal(await readFile(unknown, 'utf8'), '# untouched');
+  });
+}

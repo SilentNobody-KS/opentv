@@ -351,9 +351,8 @@ export function RemakeLaunchpad({ onCreated, onOpenSession }: RemakeLaunchpadPro
   const parsedLink = useMemo(() => parseLink(link), [link]);
   const linkTyped = link.trim().length > 0;
   const linkUnsupported = Boolean(caps && !caps.urlDownloadSupported);
-  const linkNeedsYtDlp = Boolean(
-    parsedLink && caps && !caps.ytDlpAvailable && YT_DLP_PLATFORMS.has(parsedLink.platform),
-  );
+  const linkNeedsYtDlp = parsedLink && caps && !caps.ytDlpAvailable && !caps.ytDlpAutoSetup
+    && YT_DLP_PLATFORMS.has(parsedLink.platform);
 
   const platformLabels: Record<LinkPlatform, string> = {
     douyin: l.platformDouyin,
@@ -482,7 +481,8 @@ export function RemakeLaunchpad({ onCreated, onOpenSession }: RemakeLaunchpadPro
           ? { tone: 'danger', text: l.linkUnsupported }
           : caps.ytDlpAvailable
             ? { tone: 'success', text: l.linkReady }
-            : { tone: 'warning', text: l.linkNoYtDlp }
+            : caps.ytDlpAutoSetup ? { tone: 'neutral', text: l.linkAutoSetup }
+              : { tone: 'warning', text: l.linkNoYtDlp }
     : !parsedLink
       ? { tone: 'danger', text: l.linkInvalid }
       : linkUnsupported

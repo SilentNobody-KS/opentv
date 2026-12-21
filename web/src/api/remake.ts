@@ -19,7 +19,8 @@ import type {
   RemakeShotPatch,
   RemakeShotState,
 } from '@shared/remake-types';
-import { ApiError } from './client';
+import { ApiError, apiRequest } from './client';
+import { detectClientSurface, getTrackingRequestHeaders, shouldSuppressServerTracking } from '../tracking/tracert';
 
 export interface CreateRemakeSessionInput {
   videoFile?: File;
@@ -105,6 +106,7 @@ export interface RemakeRoleResult {
 }
 
 export interface AnalyzeReferenceRequest {
+  previewId?: string;
   videoFile?: File;
   sampleId?: string;
   videoUrl?: string;
@@ -123,6 +125,13 @@ export interface AnalyzeReferenceResult {
   analysis: AdaptAnalysis;
   /** True when the server returned a stored breakdown instead of running a new one. */
   reused: boolean;
+}
+
+export interface AdaptLinkPreview {
+  id: string;
+  title: string;
+  durationSec: number;
+  cover?: string;
 }
 
 export interface AdaptLookupRequest {
@@ -213,11 +222,21 @@ function toApiError(status: number, parsed: unknown): ApiError {
   return new ApiError(message, status, parsed);
 }
 
+function remakeTrackingHeaders(): Record<string, string> {
+  const surface = detectClientSurface();
+  const suppressTracking = shouldSuppressServerTracking();
+  return {
+    ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
+    ...(suppressTracking ? { 'X-OpenTV-DNT': '1' } : getTrackingRequestHeaders()),
+  };
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData || !init?.body ? {} : { 'Content-Type': 'application/json' }),
+      ...remakeTrackingHeaders(),
       ...(init?.headers ?? {}),
     },
   });
@@ -235,6 +254,9 @@ function uploadForm<T>(url: string, form: FormData, onProgress?: (fraction: numb
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    for (const [key, value] of Object.entries(remakeTrackingHeaders())) {
+      xhr.setRequestHeader(key, value);
+    }
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && evt.total > 0) onProgress?.(evt.loaded / evt.total);
     };
@@ -264,6 +286,8 @@ function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 function normalizeResult(data: { session: RemakeSession; job?: RemakeJob | null }): RemakeSessionResult {
   return { session: data.session, job: data.job ?? data.session.job ?? null };
 }
+
+const adaptBase = '/api/remake/adapt';
 
 export const remakeApi = {
   async getCapabilities(): Promise<RemakeCapabilities> {
@@ -493,8 +517,15 @@ export const remakeApi = {
     return { ...data, runs: data.runs ?? [], activeRunId: data.activeRunId ?? null };
   },
 
+  previewAdaptLink: (videoUrl: string, signal: AbortSignal) =>
+    apiRequest<AdaptLinkPreview>(adaptBase + '/link-preview', {
+      method: 'POST', body: JSON.stringify({ videoUrl }), signal,
+    }),
+  releaseAdaptLink: (id: string) =>
+    apiRequest<void>(adaptBase + '/link-preview/' + encodeURIComponent(id), { method: 'DELETE' }),
+
   async lookupAdaptSource(input: AdaptLookupRequest, signal?: AbortSignal): Promise<AdaptLookupResult> {
-    const data = await request<AdaptLookupResult>('/api/remake/adapt/lookup', {
+    const data = await request<AdaptLookupResult>(adaptBase + '/lookup', {
       method: 'POST',
       body: JSON.stringify(compact({ ...input })),
       signal,

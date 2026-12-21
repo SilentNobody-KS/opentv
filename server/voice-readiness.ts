@@ -37,18 +37,19 @@ export function voiceReadiness(voice: ReturnType<typeof voiceServices>, request:
   ]);
 }
 
-// Exercise the same audio decoders as /transcribe without using microphone
-// input. Both probes use 320 ms of generated mono PCM silence.
-function silentWav() {
-  const bytes = Buffer.alloc(44 + 5120 * 2);
+// Exercise the same audio decoders as /transcribe with generated mono PCM silence.
+function silentWav(durationMs: number) {
+  const sampleRate = 16_000;
+  const byteRate = sampleRate * 2;
+  const bytes = Buffer.alloc(44 + byteRate * durationMs / 1000);
   bytes.write('RIFF', 0);
   bytes.writeUInt32LE(bytes.length - 8, 4);
   bytes.write('WAVEfmt ', 8);
   bytes.writeUInt32LE(16, 16);
   bytes.writeUInt16LE(1, 20);
   bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(16000, 24);
-  bytes.writeUInt32LE(32000, 28);
+  bytes.writeUInt32LE(sampleRate, 24);
+  bytes.writeUInt32LE(byteRate, 28);
   bytes.writeUInt16LE(2, 32);
   bytes.writeUInt16LE(16, 34);
   bytes.write('data', 36);
@@ -63,11 +64,12 @@ export async function probeVoiceService(endpoint: string, kind: 'sensevoice' | '
   if (kind === 'whisper') {
     const form = new FormData();
     form.set('model', 'whisper-1');
-    form.set('file', new Blob([silentWav()], { type: 'audio/wav' }), 'audio.wav');
+    form.set('file', new Blob([silentWav(320)], { type: 'audio/wav' }), 'audio.wav');
     init.body = form;
   } else {
     init.headers = { 'Content-Type': 'audio/wav' };
-    init.body = silentWav();
+    // Allow for SenseVoice servers that reject clips shorter than half a second.
+    init.body = silentWav(1000);
   }
   const route = await postSpeech(endpoint, init, request);
   const html = /text\/html|application\/xhtml/i.test(route.headers.get('content-type') ?? '');

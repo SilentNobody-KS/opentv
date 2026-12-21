@@ -2,18 +2,23 @@ name: Desktop candidates
 run-name: Desktop candidates · ${{ inputs.profile }} · ${{ inputs.api_env }}
 
 on:
-  # Callers pass only the selected platform, immutable checkout and artifact identity.
+  # Only reusable callers can select a checkout. Manual builds always use their workflow ref.
   workflow_call:
     inputs:
+      rehearsal_sha:
+        type: string
+      rehearsal_tag:
+        type: string
+      include_mac_x64:
+        type: boolean
+      notarize:
+        type: boolean
       preview_sha:
         type: string
-        required: true
       preview_id:
         type: string
-        required: true
       test_platform:
         type: string
-        required: true
       profile:
         type: string
         default: test
@@ -41,7 +46,7 @@ on:
         required: false
       APPLE_TEAM_ID: { required: false }
       OPENTV_TEST_ENDPOINTS: { required: false }
-      # Used by manual dispatch only. Preview callers do not forward these.
+      # Preview callers do not forward these.
       APPLE_APP_SPECIFIC_PASSWORD: { required: false }
       APPLE_ID: { required: false }
       FEISHU_DESKTOP_NOTIFY_WEBHOOK: { required: false }
@@ -181,6 +186,20 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           node --input-type=module -e "import { verifyTag } from './scripts/release/tag.ts'; verifyTag(process.env)"
           [[ "$SIGNING_READY" == true ]]
+      - name: Require the validated main rehearsal and both signing environments
+        if: inputs.rehearsal_sha || inputs.rehearsal_tag
+        env:
+          TARGET_SHA: ${{ inputs.rehearsal_sha }}
+          TAG: ${{ inputs.rehearsal_tag }}
+          READY: ${{ steps.signing.outputs.ready }}
+          STABLE: >-
+            ${{ github.repository_id == '1496612577' && github.ref == 'refs/heads/main' &&
+                github.event_name == 'workflow_dispatch' && !inputs.preview_sha && !inputs.preview_id &&
+                inputs.profile == 'release' && inputs.api_env == 'prod' && steps.channel.outputs.channel == 'stable' &&
+                inputs.sign && inputs.notarize && inputs.include_mac_x64 && inputs.mac_arm64_runner == 'macos-15' }}
+        run: |
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/desktop-rehearsal.yml@refs/heads/main" ]]
+          [[ "$STABLE" == true && "$READY" == true && "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
       - name: Check signing options and build matrix
         id: plan
         env:
@@ -266,7 +285,7 @@ jobs:
     if: ${{ !inputs.validate_only && needs.validate.outputs.attest != 'true' }}
     name: package (${{ matrix.host || matrix.runner }}, ${{ matrix.arch }})
     needs: validate
-    # One environment per job: production signing waits for approval, test and preview signing do not.
+    # One environment per job: production signing uses its platform environment instead of the cache writer.
     environment: &package_environment >-
       ${{ matrix.certum && needs.validate.outputs.signing_ready == 'true' && 'windows-signing' ||
           inputs.profile == 'release' && inputs.sign && startsWith(matrix.runner, 'macos') && 'macos-signing' ||
@@ -286,13 +305,15 @@ jobs:
       }}
     timeout-minutes: 90
     env: &package_env
+      OPENTV_TELEMETRY: '0'
+      DO_NOT_TRACK: '1'
       OPENTV_E2E_SHUFFLE: ${{ inputs.preview_id == 'nightly' }}
       OPENTV_API_ENV: ${{ inputs.api_env }}
       OPENTV_UPDATE_CHANNEL: ${{ inputs.profile == 'release' && inputs.sign && (matrix.certum || !startsWith(matrix.runner, 'windows')) && needs.validate.outputs.update_channel || 'none' }}
     steps: &package_steps
       - name: Verify the release runner before checkout and signing
         id: attest_runner
-        if: needs.validate.outputs.attest == 'true'
+        if: needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != ''
         shell: bash
         env:
           # Only GitHub-hosted runners, so attestations pass --deny-self-hosted-runners.
@@ -323,7 +344,7 @@ jobs:
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.preview_sha }}
+          ref: ${{ inputs.rehearsal_sha || inputs.preview_sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -506,9 +527,11 @@ jobs:
             --key "$ELECTRON_KEY" \
             --base-dir "$base_dir"
       - name: Inject release version after restoring caches keyed by the original lockfile
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.rehearsal_sha != ''
         shell: bash
-        run: node scripts/release/sync-versions.ts "$GITHUB_REF_NAME"
+        env:
+          RELEASE_TAG: ${{ inputs.rehearsal_tag || github.ref_name }}
+        run: node scripts/release/sync-versions.ts "$RELEASE_TAG"
       - name: Configure isolated test update cache and provider
         run: node desktop/scripts/update-channel.mjs
       - name: Build application

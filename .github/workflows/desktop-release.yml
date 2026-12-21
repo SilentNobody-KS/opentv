@@ -14,7 +14,7 @@ on:
         description: Reuse a successful candidate for this exact tag (required for dry runs)
         type: string
       staging_percentage:
-        description: Initial rollout percentage (1-100). Blank starts stable releases at 10% (100 for full) and test builds at full.
+        description: Initial rollout percentage (1-100). Blank starts stable and test releases at 100%.
         type: string
       mac_percentage:
         description: Initial macOS percentage (0-100, supply both OS fields instead of common percentage)
@@ -69,6 +69,16 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           node --input-type=module -e "import { verifyTag } from './scripts/release/tag.ts'; verifyTag(process.env)"
+      - name: Verify main push CI before stable signing
+        if: steps.target.outputs.channel == 'stable' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { releaseApi, requireMainCI } from './scripts/release/evidence.ts';
+          const { GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+          requireMainCI(GITHUB_REPOSITORY, GITHUB_SHA, releaseApi(GITHUB_REPOSITORY));
+          JS
       - name: Build signed candidates and rehearse stable upgrades
         id: build
         env:
@@ -231,8 +241,7 @@ jobs:
       mac_percentage: ${{ inputs.mac_percentage }}
       windows_percentage: ${{ inputs.windows_percentage }}
       require_sync: true
-    # Pass only these secrets by name. The sync job declares desktop-production-release,
-    # whose secrets resolve through these names and take precedence over repository copies.
+    # After release approval, sync uses only these named repository-visible secrets.
     secrets:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       OPENTV_MIRROR_URL: ${{ secrets.OPENTV_MIRROR_URL }}

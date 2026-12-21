@@ -1,18 +1,22 @@
 {
   "en-US": {
     "title": "Move {app} to Applications to update",
-    "detail": "Quit {app}, drag it to a writable Applications folder, then reopen it there and check for updates."
+    "detail": "Quit {app}, drag it to a writable Applications folder, then reopen it there and check for updates.",
+    "finishingUpdate": "Finishing update…"
   },
   "zh-CN": {
     "title": "请将 {app} 移到“应用程序”以更新",
-    "detail": "请退出 {app}，将它拖到有写入权限的“应用程序”文件夹，再从那里打开并检查更新。"
+    "detail": "请退出 {app}，将它拖到有写入权限的“应用程序”文件夹，再从那里打开并检查更新。",
+    "finishingUpdate": "正在完成更新…"
   },
   "ja-JP": {
     "title": "アップデートするには {app} を「アプリケーション」に移動してください",
-    "detail": "{app} を終了し、書き込み可能な「アプリケーション」フォルダにドラッグしてから、そこで開いてアップデートを確認してください。"
+    "detail": "{app} を終了し、書き込み可能な「アプリケーション」フォルダにドラッグしてから、そこで開いてアップデートを確認してください。",
+    "finishingUpdate": "アップデートを完了しています…"
   },
   "ko-KR": {
     "title": "업데이트하려면 {app}를 응용 프로그램 폴더로 옮기세요",
-    "detail": "{app}를 종료하고 쓰기 가능한 응용 프로그램 폴더로 드래그한 후 그곳에서 다시 열어 업데이트를 확인하세요."
+    "detail": "{app}를 종료하고 쓰기 가능한 응용 프로그램 폴더로 드래그한 후 그곳에서 다시 열어 업데이트를 확인하세요.",
+    "finishingUpdate": "업데이트를 완료하는 중…"
   }
 }

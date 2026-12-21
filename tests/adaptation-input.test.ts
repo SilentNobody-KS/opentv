@@ -29,6 +29,7 @@ test('both studio locales offer the same fields and interpolation parameters', (
   const translation = en.remake.studio;
   assert.deepEqual(Object.keys(translation).sort(), Object.keys(source).sort());
   assert.deepEqual(Object.keys(translation.kind).sort(), Object.keys(source.kind).sort());
+  assert.deepEqual(Object.keys(translation.linkErrors).sort(), Object.keys(source.linkErrors).sort());
   for (const key of Object.keys(source) as Array<keyof typeof source>) {
     assert.deepEqual(placeholders({ text: translation[key] }), placeholders({ text: source[key] }), key);
   }
@@ -69,4 +70,18 @@ test('source drafts survive navigation when browser storage is damaged or unavai
   clearSourceDraft(reopened, reopened.getState());
   assert.equal(reopened.getState().storyTitle, '');
   assert.equal(reopened.getState().sourceTab, 'story');
+});
+
+test('retired sample tab restores the link composer while preserving old story and link drafts', () => {
+  const values = new Map<string, string>();
+  const prefs = localPreferences({
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+    removeItem: key => { values.delete(key); },
+  });
+  prefs.set('homeDraft.adapt.legacy', JSON.stringify({
+    sourceTab: 'sample', sampleId: 'old', videoUrl: 'old link', storyText: 'draft',
+  }));
+  const draft = sourceDraftStore(prefs, 'legacy', true);
+  assert.deepEqual(draft.getState(), { sourceTab: 'link', storyTitle: '', videoUrl: 'old link', storyText: 'draft' });
 });

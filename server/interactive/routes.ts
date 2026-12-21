@@ -7,17 +7,26 @@ import type { ProjectStore } from '../projects/store.ts';
 import type { TemplateStore } from '../projects/templates.ts';
 import { MissingProviderCredentialsError } from '../providers/errors.ts';
 import { exportInteractiveStory } from './exporter.ts';
+import type { AccountStatus } from '../../shared/types.ts';
+import type { GetAccountStatusOptions } from '../providers/opendesign.ts';
 import type { InteractiveMediaProviders } from './production.ts';
 import {
   batchGenerateSchema, canvasLinkSchema, canvasSyncSchema, createSchema, exportSchema, generateNodeSchema,
   importManifestSchema, importSchema, InteractiveStoryService, mediaSchema,
   projectIdSchema, renderVideosSchema, simulationSchema, storyIdSchema, storySchema, validationSchema,
 } from './service.ts';
+import type { InteractiveShareAccountClient } from './share-account.ts';
+import { InteractiveShareService } from './share.ts';
 
 const params = z.object({ projectId: projectIdSchema, storyId: storyIdSchema });
 const node = z.strictObject({ nodeId: z.string().min(1) });
 const swap = node.extend({ media: mediaSchema });
 const saved = z.union([z.strictObject({ story: storySchema }).transform(input => input.story), storySchema]);
+const sharePublishSchema = z.strictObject({
+  mode: z.enum(['publish', 'resume', 'new_link']).optional(),
+  allowPlaceholders: z.boolean().optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+});
 
 async function body(context: Context) {
   if (!context.req.raw.body) return {};
@@ -48,16 +57,33 @@ function rewriteHostedUrls<T>(value: T, context: Context): T {
   return walk(value) as T;
 }
 
+export type InteractiveRouteProviders = InteractiveMediaProviders & {
+  getAccountStatus?: (refresh?: boolean) => Promise<AccountStatus>;
+  getOpenDesignScopeOptions?: () => Promise<GetAccountStatusOptions>;
+};
+
 export type RegisterInteractiveRoutesOptions = {
   store: ProjectStore;
-  providers?: InteractiveMediaProviders;
+  providers?: InteractiveRouteProviders;
   templateStore?: TemplateStore;
   service?: InteractiveStoryService;
+  shareAccount?: InteractiveShareAccountClient;
+  env?: NodeJS.ProcessEnv;
+  optimizeShareMedia?: boolean;
   canAccessProject?: (c: Context, projectId: string) => boolean;
 };
 
 export function registerInteractiveRoutes(app: Hono, opts: RegisterInteractiveRoutesOptions): InteractiveStoryService {
   const service = opts.service ?? new InteractiveStoryService(opts.store, opts.providers, opts.templateStore);
+  const shareService = new InteractiveShareService(opts.store, service, {
+    account: opts.shareAccount,
+    accountOptions: {
+      ...(opts.providers?.getAccountStatus ? { getAccountStatus: (refresh?: boolean) => opts.providers!.getAccountStatus!(refresh) } : {}),
+      ...(opts.providers?.getOpenDesignScopeOptions ? { getScopeOptions: () => opts.providers!.getOpenDesignScopeOptions!() } : {}),
+    },
+    env: opts.env,
+    optimizeMedia: opts.optimizeShareMedia,
+  });
   const api = new Hono();
   const collection = '/projects/:projectId/interactive';
   const item = `${collection}/:storyId`;
@@ -90,12 +116,24 @@ export function registerInteractiveRoutes(app: Hono, opts: RegisterInteractiveRo
       return context.json({ error: sanitizeProviderErrorMessage(error.message), code: 'MISSING_CREDENTIALS' }, 400);
     }
     if (error instanceof NodeValidationError || detail.status === 400) {
-      return context.json({ error: sanitizeProviderErrorMessage(error.message) || 'Invalid interactive story request.', code: 'INVALID_INPUT' }, 400);
+      return context.json({
+        error: sanitizeProviderErrorMessage(error.message) || 'Invalid interactive story request.',
+        code: detail.code || 'INVALID_INPUT',
+      }, 400);
+    }
+    if (detail.status === 409) {
+      return context.json({ error: sanitizeProviderErrorMessage(error.message), code: detail.code || 'CONFLICT' }, 409);
     }
     if (detail.status === 422) return context.json({ error: error.message, code: 'INVALID_STORY' }, 422);
-    if (detail.status === 503) return context.json({ error: error.message, code: 'PROVIDER_UNAVAILABLE' }, 503);
+    if (detail.status === 502) {
+      return context.json({ error: sanitizeProviderErrorMessage(error.message), code: detail.code || 'SHARE_FAILED' }, 502);
+    }
+    if (detail.status === 503) return context.json({ error: error.message, code: detail.code || 'PROVIDER_UNAVAILABLE' }, 503);
     if (detail.status === 401 || detail.status === 402 || detail.status === 403 || detail.status === 429) {
-      return context.json({ error: sanitizeProviderErrorMessage(error.message), code: 'PROVIDER_REJECTED' }, detail.status);
+      return context.json({
+        error: sanitizeProviderErrorMessage(error.message),
+        code: detail.code || 'PROVIDER_REJECTED',
+      }, detail.status);
     }
     const safeMsg = error instanceof Error ? sanitizeProviderErrorMessage(error.message) : '';
     return context.json({
@@ -113,9 +151,18 @@ export function registerInteractiveRoutes(app: Hono, opts: RegisterInteractiveRo
       ...(syncError ? { syncError } : {}),
     }, context));
   });
-  api.get('/interactive/stories', async context => context.json(rewriteHostedUrls({ stories: await service.listAllStories() }, context)));
+  const attachShares = async <T extends { id: string; projectId: string }>(stories: T[]) => {
+    const shares = await shareService.listShareSummaries();
+    return stories.map(story => {
+      const share = shares.get(`${story.projectId}:${story.id}`);
+      return share ? { ...story, share } : story;
+    });
+  };
+  api.get('/interactive/stories', async context => context.json(rewriteHostedUrls({
+    stories: await attachShares(await service.listAllStories()),
+  }, context)));
   api.get(collection, async context => context.json(rewriteHostedUrls({
-    stories: await service.listProjectStories(projectIdSchema.parse(context.req.param('projectId'))),
+    stories: await attachShares(await service.listProjectStories(projectIdSchema.parse(context.req.param('projectId')))),
   }, context)));
   api.post(collection, async context => context.json(rewriteHostedUrls(await service.createStory(
     projectIdSchema.parse(context.req.param('projectId')),
@@ -141,6 +188,7 @@ export function registerInteractiveRoutes(app: Hono, opts: RegisterInteractiveRo
   api.delete(item, async context => {
     const { projectId, storyId } = params.parse(context.req.param());
     await service.deleteStory(projectId, storyId);
+    await shareService.deleteShareState(projectId, storyId);
     return context.json({ ok: true });
   });
   api.post(`${item}/swap-media`, async context => {
@@ -212,6 +260,23 @@ export function registerInteractiveRoutes(app: Hono, opts: RegisterInteractiveRo
       'X-Interactive-Export-Summary': full.length <= 8192 ? full : JSON.stringify(counts),
       'Cache-Control': 'no-store',
     });
+  });
+  api.get(`${item}/share`, async context => {
+    const { projectId, storyId } = params.parse(context.req.param());
+    const refresh = context.req.query('refresh') === '1' || context.req.query('refresh') === 'true';
+    context.header('Cache-Control', 'no-store');
+    return context.json(await shareService.getShareStatus(projectId, storyId, { refresh }));
+  });
+  api.post(`${item}/share`, async context => {
+    const { projectId, storyId } = params.parse(context.req.param());
+    const input = sharePublishSchema.parse(await body(context));
+    context.header('Cache-Control', 'no-store');
+    return context.json(await shareService.publishShare(projectId, storyId, input));
+  });
+  api.delete(`${item}/share`, async context => {
+    const { projectId, storyId } = params.parse(context.req.param());
+    context.header('Cache-Control', 'no-store');
+    return context.json(await shareService.unpublishShare(projectId, storyId));
   });
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);

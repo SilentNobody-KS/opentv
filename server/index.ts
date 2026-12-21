@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { BRAND } from '../shared/brand.ts';
 import { withTraceSampling } from './providers/amr-request.ts';
 import { prepareDesktopEnvironment } from './desktop-tools.ts';
@@ -15,6 +16,7 @@ import { desktopRuntimeConfig, type RuntimeConfigStore } from './signed-config/s
 import { defaultRuntimeConfig } from '../shared/runtime-config.ts';
 import { guardApiRequests, hasEmptyBody, localRequestPort, mediaType, peerSocket } from './request-guard.ts';
 import { monitorDesktopStalls, monitorHeap, watchDesktopParent } from './desktop-watchdog.ts';
+import { membershipRoutes } from './tv-membership.ts';
 import { rechargeRoutes } from './recharge.ts';
 import { desktopPolicy, desktopConsentChanged, desktopFailure, desktopFault, desktopRequest, monitorDesktopFaults } from './desktop-diagnostics.ts';
 import { mountLazyVoice } from './lazy-voice.ts';
@@ -89,7 +91,7 @@ import { type ExpectedVideoSpecs, parseWorkflowScope } from '../shared/workflow-
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '../shared/agent-session-utils.ts';
 import { AgentRuntime, readSwitchedAgentModel, type SendAgentMessageInput } from './agents/runtime.ts';
 import { closeEventStreamOnAbort, emitEvent, eventBus } from './events.ts';
-import { syncStartupIntegrations, waitForStartupMcpReady } from './mcp/startup.ts';
+import { managedSessionRecovery, syncStartupIntegrations, waitForStartupMcpReady } from './mcp/startup.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport, type StdioMcpTransportConfig } from './mcp/doctor.ts';
 import {
   inspectMcpHostStatuses,
@@ -143,18 +145,10 @@ import type { PrismTemplateCatalog, PrismTemplateCatalogOptions } from './projec
 import { TemplateStore } from './projects/templates.ts';
 import { ProjectWatcher } from './projects/watcher.ts';
 import { cancelLocalH3, getLocalH3LaunchStatus, setLocalH3InstallPolicy, startLocalH3, stopLocalH3 } from './providers/h3-install.ts';
-import { buildH3NcnnConnectMeta } from './providers/h3-ncnn.ts';
+import { connectLocalH3Provider, type ConnectLocalH3Input } from './providers/h3-connect.ts';
+import { runLocalH3Doctor } from './providers/local-video.ts';
 import {
-  DEFAULT_LOCAL_H3_URL,
-  runLocalH3Doctor,
-  verifyLocalH3Engine,
-} from './providers/local-video.ts';
-import {
-  createWorkflowProviderAdapter,
-  getProviderService,
-  loadLocalEnvOnce,
-  MissingProviderCredentialsError,
-  ProviderService,
+  createWorkflowProviderAdapter, getProviderService, loadLocalEnvOnce, MissingProviderCredentialsError, ProviderService,
 } from './providers/store.ts';
 import { isModelAvailable } from '../shared/model-capabilities.ts';
 import { currentTextTarget } from './agents/text-target.ts';
@@ -177,6 +171,7 @@ import {
   type OpenTvTrackerOptions,
 } from './tracking.ts';
 import { observeConnection } from './connection-tracking.ts';
+import { resolveProjectCreateTracking } from './tracking-inputs.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
 import { injectUiPreferencesIntoHtml, parseUiPreferenceSource } from '../shared/ui-preferences.ts';
 import { lazyRemake, mountLazyRemake } from './remake/lazy.ts';
@@ -223,6 +218,7 @@ export interface ServerOptions {
   host?: string;
   projectsDir?: string;
   templatesPath?: string;
+  membershipConfig?: Parameters<typeof membershipRoutes>[2];
   prismCatalog?: PrismTemplateCatalog | PrismTemplateCatalogOptions;
   configPath?: string;
   webDistDir?: string;
@@ -353,11 +349,12 @@ export async function createServer(
   const unavailable = (c: Context) => c.json({ error: 'Temporarily disabled' }, 503, { 'Cache-Control': 'no-store' });
 
   const tracker = new OpenTvTracker({
-    configFilePath: providers.configPath,
-    configDir: path.dirname(providers.configPath),
-    getUserId: getCachedAccountUserId,
-    ...options.tracking,
+    configFilePath: providers.configPath, configDir: path.dirname(providers.configPath),
+    getUserId: getCachedAccountUserId, ...options.tracking,
   });
+  const readPublicOrigin = () => process.env.OPENTV_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
+  const isDirectLoopback = (req: Request) => !['x-forwarded-for', 'x-forwarded-host', 'forwarded'].some((h) => req.headers.has(h));
+  const isLocalStudio = (c: Context) => !options.canAccessProject && !/^https?:\/\//i.test(readPublicOrigin() ?? '') && !!localRequestPort(c.req.raw, peerSocket(c)) && isDirectLoopback(c.req.raw);
 
   // Capture only the validated, consented identity at submission. A queued
   // turn may run after the user has switched accounts or left the page.
@@ -569,9 +566,7 @@ export async function createServer(
   });
 
   api.get('/tracking/config', (c) => {
-    return c.json(tracker.getBrowserRuntimeConfig(), 200, {
-      'Cache-Control': 'no-store',
-    });
+    return c.json(tracker.getBrowserRuntimeConfig({ includeDeviceId: isLocalStudio(c), request: c.req.raw }), 200, { 'Cache-Control': 'no-store' });
   });
 
   const allowed = (c: Context, id: string) => options.canAccessProject?.(c.req.raw, id) ?? true;
@@ -677,6 +672,11 @@ export async function createServer(
 
   // ==================== PROJECTS ====================
 
+  // A locked keychain must not hold up the canvas. Let any migration finish in the background.
+  const startupDraftScope = (c: Context) => !options.canAccessProject && c.req.header('X-OpenTV-Draft-Scope') === '1'
+    ? Promise.race([providers.getCanvasDraftScope(), delay(400, undefined, { ref: false })]).catch(() => undefined)
+    : undefined;
+
   api.get('/projects', async (c) => {
     const warnings = new Set<string>();
     const projects = await store.listProjects((message) => warnings.add(message));
@@ -691,8 +691,7 @@ export async function createServer(
       aspectRatio?: AspectRatio;
       description?: string;
       rootDir?: string;
-      initialPrompt?: string;
-      draftId?: string;
+      initialPrompt?: string; draftId?: string; source?: string; entryId?: string;
       tags?: string[];
     };
 
@@ -703,12 +702,8 @@ export async function createServer(
           aspectRatio: body.aspectRatio,
         })
       : await store.createProject({
-          id: body.id,
-          name: body.name || '未命名创作项目',
-          kind: body.kind,
-          aspectRatio: body.aspectRatio,
-          description: body.description,
-          tags: body.tags,
+          id: body.id, name: body.name || '未命名创作项目', kind: body.kind,
+          aspectRatio: body.aspectRatio, description: body.description, tags: body.tags,
         });
 
     if (body.initialPrompt?.trim() && result.canvas.nodes.length === 0) {
@@ -735,16 +730,12 @@ export async function createServer(
     });
 
     tracker.trackWorkCreated({
-      workId: result.project.id,
-      draftId: body.draftId,
-      source: body.rootDir?.trim() ? 'link_folder' : body.initialPrompt?.trim() ? 'home_prompt' : 'blank',
-      kind: result.project.kind,
-      aspectRatio: result.project.aspectRatio,
-      caller: 'ui',
+      workId: result.project.id, draftId: body.draftId, ...resolveProjectCreateTracking(body),
+      kind: result.project.kind, aspectRatio: result.project.aspectRatio, caller: 'ui',
       ctx: extractRequestTrackingContext(c.req.raw),
     });
 
-    return c.json({ ...result, project: clientProject(result.project) }, 201);
+    return c.json({ ...result, project: clientProject(result.project), draftScope: await startupDraftScope(c) }, 201);
   }));
 
   api.post('/projects/link', async (c) => {
@@ -828,13 +819,11 @@ export async function createServer(
   });
 
   api.get('/projects/:id', async (c) => {
-    const projectId = c.req.param('id');
-    const project = await store.getProject(projectId);
+    const project = await store.getProject(c.req.param('id'));
     await store.readAssetIndex(project.rootDir);
     const canvases = await store.readCanvases(project, c.req.query('includeAllCanvases') === '1');
-    const activeCanvas =
-      canvases.find((cv) => cv.id === project.activeCanvasId) ?? canvases[0];
-    return c.json({ project: clientProject(project), canvases, activeCanvas });
+    const activeCanvas = canvases.find(cv => cv.id === project.activeCanvasId) ?? canvases[0];
+    return c.json({ project: clientProject(project), canvases, activeCanvas, draftScope: await startupDraftScope(c) }, 200, { 'Cache-Control': 'no-store' });
   });
 
   const handleProjectUpdate = async (c: { req: { param: (k: string) => string; json: () => Promise<unknown> }; json: (d: unknown) => Response }) => {
@@ -2270,7 +2259,7 @@ export async function createServer(
 
   api.get('/jobs/:jid/download', (c) => {
     const job = scopedJob(c, c.req.param('jid'));
-    return job ? jobs.download(job, c.req.header('range')) : c.notFound();
+    return job ? jobs.download(job, c.req.raw) : c.notFound();
   });
 
   api.post('/jobs/:jid/cancel', (c) => {
@@ -2483,7 +2472,7 @@ export async function createServer(
   api.post('/models/estimate', async (c) => {
     try {
       const costUsd = await providers.estimateMediaCostUsd(await c.req.json(), c.req.header('X-OpenTV-Account-Scope'));
-      return c.json({ costUsd: costUsd ?? null });
+      return c.json(costUsd && typeof costUsd === 'object' ? costUsd : { costUsd: costUsd ?? null });
     } catch {
       return c.json({ costUsd: null, error: 'estimate_unavailable' });
     }
@@ -2680,22 +2669,10 @@ export async function createServer(
   api.post('/local-h3/connect', async (c) => {
     await initialPolicy;
     if (!h3Enabled()) return unavailable(c);
-    const body = (await c.req.json().catch(() => ({}))) as { baseUrl?: string; engine?: 'freevideo' | 'comfyui' | 'sglang' | 'h3c' | 'h3-ncnn'; roughMode?: number };
-    const report = await runLocalH3Doctor(REPO_ROOT, { refresh: true });
-    const engine = body.engine ?? report.activeEngine ?? (report.recommendedEngine !== 'cloud-fallback' ? report.recommendedEngine : 'freevideo');
-    if ((engine === 'h3c' || engine === 'h3-ncnn') && !(await verifyLocalH3Engine(report, engine))) {
-      return c.json({ error: engine === 'h3-ncnn' ? 'Failed to verify h3-ncnn-vulkan binary and weights.' : '无法验证 h3.c，请检查 macOS 版本、Metal 设备和 FL2VA 权重后重试。' }, 400);
-    }
-    const ncnnMeta = engine === 'h3-ncnn' ? buildH3NcnnConnectMeta(report, body.baseUrl, body.roughMode) : undefined;
-    const baseUrl = engine === 'h3c'
-      ? report.services.find((item) => item.engine === 'h3c')?.endpoint
-      : ncnnMeta ? ncnnMeta.baseUrl : body.baseUrl?.trim() || report.activeEndpoint || DEFAULT_LOCAL_H3_URL;
-    if (!h3Enabled()) return unavailable(c);
-    const provider = await providers.upsertProvider({
-      id: 'local-minimax-h3', kind: 'local-video', name: 'Local MiniMax H3 (Free)', enabled: true, baseUrl,
-      defaultVideoModel: 'local/minimax-h3-fl2va', defaultImageModel: 'local/minimax-h3-image', notes: ncnnMeta?.notes ?? `engine=${engine}`,
-    });
-    return c.json({ provider, report });
+    const body = (await c.req.json().catch(() => ({}))) as ConnectLocalH3Input;
+    const outcome = await connectLocalH3Provider(providers, REPO_ROOT, body, h3Enabled);
+    if (!outcome.ok) return outcome.unavailable ? unavailable(c) : c.json({ error: outcome.error }, outcome.status);
+    return c.json({ provider: outcome.provider, report: outcome.report });
   });
 
   api.post('/local-h3/start', async (c) => {
@@ -3580,6 +3557,7 @@ export async function createServer(
     // Hono has finalized the downstream response. Replace it to withhold an in-flight intent.
     if (!config().featureFlags.pricingPageEnabled) c.res = unavailable();
   });
+  app.route(standaloneApiPrefix + '/billing', membershipRoutes(providers, failure('pricing_sync'), options.membershipConfig));
   app.route(standaloneApiPrefix + '/billing', rechargeRoutes(() => providers.getAccountStatus()));
   api.get('/pricing/go', async c => c.json(await goPricing()));
   api.get('/pricing/config', async c => {
@@ -3597,7 +3575,8 @@ export async function createServer(
     if (config().killSwitches?.openSkydive === false) return unavailable(c);
     return withJobSignal(voiceWork.signal, next);
   });
-  const { stopLocalModelProcesses, asrWsUrl } = mountLazyVoice(app, providers, process.env);
+  const legacy = desktopApp && apiToken ? await (await import('./legacy-voice.ts')).legacyVoice(providers.configPath, env) : undefined;
+  const { stopLocalModelProcesses, asrWsUrl } = mountLazyVoice(app, providers, process.env, legacy);
 
   const watchCreatedProject = async (projectId: string) => {
     if (options.enableWatcher !== false) {
@@ -3648,7 +3627,7 @@ export async function createServer(
     const indexPath = path.join(webDistDir, 'index.html');
     const hasDist = existsSync(webDistDir);
 
-    const publicOrigin = process.env.OPENTV_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
+    const publicOrigin = readPublicOrigin();
     const hasPublicOrigin = Boolean(publicOrigin && /^https?:\/\//i.test(publicOrigin));
 
     if (hasDist) {
@@ -3737,9 +3716,8 @@ export async function createServer(
       }
       throw err;
     }
-    const trackingConfig = tracker.getBrowserRuntimeConfig();
-    const localStudio = !options.canAccessProject && !hasPublicOrigin
-      && !!localRequestPort(c.req.raw, peerSocket(c));
+    const localStudio = !options.canAccessProject && !hasPublicOrigin && !!localRequestPort(c.req.raw, peerSocket(c));
+    const trackingConfig = tracker.getBrowserRuntimeConfig({ includeDeviceId: localStudio && isDirectLoopback(c.req.raw), request: c.req.raw });
     const dshEmbed = c.req.query('hostChrome') === '1' && localStudio;
     noStoreHtmlHeaders['Content-Security-Policy'] = rendererPolicy(
       html, trackingConfig.tracert?.endpoint, dshEmbed, localStudio ? asrWsUrl : undefined,
@@ -3786,8 +3764,11 @@ export async function createServer(
       server.once('listening', onListening);
       server.listen(targetPort, targetHost);
     });
+    const recoverSessions = managedSessionRecovery(desktopApp && shouldWriteRuntimeState, http.signal, autoDetect,
+      mcpHostOptions, failed => { failedMcpHosts = failed; });
     const startPolicy = () => http.signal.aborted ? undefined : runtime?.start(snapshot => {
       desktopPolicy(snapshot);
+      startupMcpReady = recoverSessions(startupMcpReady, snapshot.killSwitches?.localAgentsAutoDetect === false);
       if (snapshot.killSwitches?.localH3Install === false) cancelLocalH3(providers);
       if (snapshot.killSwitches?.openSkydive === false) {
         voiceWork.abort(); voiceWork = new AbortController();
@@ -3800,13 +3781,9 @@ export async function createServer(
       const desktopAppPath = process.env.OPENTV_DESKTOP_APP_PATH?.trim() || undefined;
       await writeRuntimeState(
         {
-          pid: process.pid,
-          port: actualPort,
-          host: targetHost,
-          origin: currentBaseUrl,
+          pid: process.pid, port: actualPort, host: targetHost, origin: currentBaseUrl,
           mcpUrl: `${currentBaseUrl}/mcp`,
-          projectsDir: store.projectsRoot,
-          version: OPENTV_INSTALLER_APP_VERSION,
+          projectsDir: store.projectsRoot, version: OPENTV_INSTALLER_APP_VERSION,
           startedAt: new Date().toISOString(),
           desktop, instance, apiToken, mcpToken, mcpProfile: mcpToken ? sessionProfile(undefined, env) : undefined,
           managedBy: desktopApp ? 'desktop-sidecar' : 'server',
@@ -3837,7 +3814,7 @@ export async function createServer(
     cancelLocalH3(providers);
     const clearState = shouldWriteRuntimeState && clearRuntimeStateIfOwned(process.pid, runtimeStatePath).catch(() => undefined);
     const results = await Promise.allSettled([closeWatcher, clearState, cancelPendingLogin(), runtime?.close(), stopLocalModelProcesses(),
-      children.close(), jobs.close(), agentRuntime.close(), waitForStartupMcpReady(startupMcpReady)]);
+      children.close(), remake.close(), jobs.close(stopped), agentRuntime.close(), waitForStartupMcpReady(startupMcpReady)]);
     await providers.drainWrites();
     await tracker.shutdown(Math.max(1, Math.ceil(deadline - performance.now())));
     for (const result of results) if (result.status === 'rejected') throw result.reason;

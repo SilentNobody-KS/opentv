@@ -595,3 +595,16 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+.tm-picker-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.tm-picker-item > [aria-expanded] { color: var(--otv-success); }
+.tm-picker-info {
+  grid-column: 1 / -1;
+  font-size: var(--od-text-sm);
+  padding: var(--od-space-4) var(--od-space-8);
+  color: var(--otv-text-2);
+}

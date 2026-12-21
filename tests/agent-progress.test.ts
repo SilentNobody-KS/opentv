@@ -190,3 +190,22 @@ test('native step limit keeps the user turn and completed work visible without d
   assert.equal(saved.messages.at(-1)?.toolCalls?.length, 10);
   assert.match(saved.messages.at(-1)!.content, /未确认|未核验/);
 });
+
+test('native model previews preserve IDs and default markers under a large catalog budget', () => {
+  const progress = new TurnProgress();
+  const models = Array.from({ length: 60 }, (_, i) => ({
+    id: 'opendesign:video-' + i, providerId: 'opendesign-account', modality: 'video',
+    available: true, isUserDefault: i === 0, supportedModes: ['text-to-video'],
+    capabilities: { description: 'x'.repeat(1000) },
+  }));
+  const messages = progress.appendNativeBatch(null, [call('models', 'list_models')], [models]);
+  const raw = messages.at(-1)!.content!;
+  assert.ok(raw.length < 4096);
+  const result = JSON.parse(raw);
+  assert.equal(result.totalCount, 60);
+  assert.equal(result.items[0].isUserDefault, true);
+  assert.ok(result.items.length > 1);
+  assert.deepEqual(result.items.map((m: { id: string }) => m.id), models.slice(0, result.items.length).map(m => m.id));
+  assert.equal(result.readMore.tool, 'read_tool_result');
+  assert.match(String(progress.readPage(result.readMore).text), /capabilities/);
+});

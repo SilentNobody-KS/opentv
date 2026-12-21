@@ -8,6 +8,7 @@ export interface VoiceStatus {
   streamingAsrWsUrl?: string;
   sensevoiceReady?: boolean;
   whisperReady: boolean;
+  transcriptionConfigured?: boolean;
   livekitEouReady?: boolean;
   dexterReady?: boolean;
   localSttName?: string;
@@ -43,4 +44,21 @@ export function transcribeVoice(wav: Blob | ArrayBuffer) {
 
 export function amphionWorkerUrl() {
   return apiUrl('/voice-companion/amphion-worker.js?duplex=1');
+}
+
+export interface LegacyVoiceService {
+  id: string;
+  name: string;
+  url: string;
+  online: boolean;
+  enabled: boolean;
+  pending: boolean;
+}
+
+export async function updateLegacyVoice(action: 'check' | 'enable' | 'disable', id?: string): Promise<LegacyVoiceService[]> {
+  const response = await apiFetch('/voice-companion/legacy-services', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }),
+  });
+  if (!response.ok) throw new Error('Local voice service check failed');
+  return response.json();
 }

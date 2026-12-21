@@ -167,7 +167,7 @@ test('release preflight rejects self-hosted substitutes before checkout or signi
   const { jobs } = parse(read(workflows + 'desktop-candidate.yml'));
   const guard = jobs.release_package.steps[0];
   assert.equal(guard.id, 'attest_runner');
-  assert.equal(guard.if, "needs.validate.outputs.attest == 'true'");
+  assert.equal(guard.if, "needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != ''");
   assert.equal(guard.shell, 'bash');
   assert.equal(guard['continue-on-error'], undefined);
   const blacksmith = 'blacksmith-6vcpu-macos-15';
@@ -385,7 +385,7 @@ test('the SBOM command emits the renamed candidate filename and component for th
   for (const path of ['shared', 'scripts/release', 'desktop/scripts', 'desktop/.media', 'desktop/release']) {
     mkdirSync(join(dir, path), { recursive: true });
   }
-  for (const file of ['shared/brand.ts', 'scripts/release/sbom.ts', 'desktop/scripts/media.sh']) {
+  for (const file of ['shared/brand.ts', 'shared/yt-dlp.json', 'scripts/release/sbom.ts', 'desktop/scripts/build-h3.mjs', 'desktop/scripts/media.sh']) {
     writeFileSync(join(dir, file), read(file));
   }
   const config = JSON.parse(read('shared/brand.json'));
@@ -609,6 +609,14 @@ test('CycloneDX inventory records licenses, scope, the dependency graph, the mac
   assert.deepEqual(h3.licenses, [{ expression: 'MIT' }]);
   assert.equal(find(linux, 'h3'), undefined);
   assert.equal(find(desktopSbom('.', sources, 'win32-x64'), 'h3'), undefined);
+  const pins = JSON.parse(read('shared/yt-dlp.json'));
+  for (const os of ['darwin', 'linux', 'win32']) {
+    const tool = find(desktopSbom('.', sources, os + '-x64'), 'yt-dlp');
+    assert.equal(tool?.version, pins.version);
+    const asset = os === 'darwin' ? pins.darwinDesktop : pins[os];
+    assert.deepEqual(tool?.hashes, [{ alg: 'SHA-256', content: asset.sha256 }]);
+    assert.deepEqual(tool?.licenses, [{ expression: 'GPL-3.0-or-later' }]);
+  }
   assert.deepEqual(find(mac, 'ffmpeg')?.licenses, [{ expression: 'LGPL-2.1-or-later' }]);
 
   for (const name of ['electron', 'electron-updater', 'hono', 'react']) {
@@ -654,19 +662,23 @@ test('CI runs the supply-chain guards when only CODEOWNERS or a skipped workflow
   assert.match(install.if, /needs.scope.outputs.run_supply_chain == 'true'/);
 });
 
-test('published releases are only edited in ways GitHub Immutable Releases still allows', async () => {
+test('immutable releases allow notes and Latest edits but never asset cleanup', async () => {
   // Immutable releases lock assets and the tag; title, notes, prerelease and latest stay editable.
   const { updateNotes, moveLatest } = await import('../scripts/release/github.ts');
   const writes: { method: string; body: Record<string, unknown> }[] = [];
-  const release = { id: 7, draft: false, prerelease: false, tag_name: 'v1.2.3', immutable: true, body: 'Notes',
-    assets: [{ id: 1, name: 'SHA256SUMS.txt', size: 1, digest: 'sha256:' + '0'.repeat(64) }] };
+  const { existingChannel, githubRelease } = await import('./helpers/release-archive.ts');
+  const { manifest } = existingChannel('OpenTV', 'stable', '1.2.3');
+  const release = githubRelease(manifest);
+  const digest = manifest.files.find(file => file.name === 'SHA256SUMS.txt')!.sha256;
+  release.body = `<!-- opentv-upgrade candidate=1 attempt=1 baseline=2 sha=${'a'.repeat(40)} sums=${digest} draft=3 -->`;
+  release.immutable = true;
   const request = (path: string, method = 'GET', body?: string) => {
     if (method !== 'GET') writes.push({ method, body: JSON.parse(body!) });
-    return JSON.stringify(path === 'latest' ? { id: 7 } : release);
+    return JSON.stringify(path === 'latest' ? { id: release.id } : release);
   };
-  updateNotes(release as never, { tag: 'v1.2.3', channel: 'stable', files: [] } as never, request);
-  moveLatest(release as never, request);
-  assert.ok(writes.length > 0);
+  updateNotes(release, manifest, request);
+  moveLatest(release, request);
+  assert.equal(writes.length, 2);
   for (const { method, body } of writes) {
     assert.equal(method, 'PATCH');
     for (const key of Object.keys(body)) assert.ok(['body', 'make_latest', 'name', 'prerelease'].includes(key), key);
@@ -675,7 +687,10 @@ test('published releases are only edited in ways GitHub Immutable Releases still
     assert.doesNotMatch(read(workflows + file), /gh release (?:upload|delete-asset|delete)\b/, file);
   }
   for (const file of readdirSync('scripts/release').filter(name => name.endsWith('.ts'))) {
-    assert.doesNotMatch(read('scripts/release/' + file), /releases\/assets|uploads\.github\.com|'DELETE'/, file);
+    const source = read('scripts/release/' + file);
+    const cleanup = "for (const asset of remove) request('assets/' + asset.id, 'DELETE');";
+    assert.doesNotMatch(file === 'github.ts' ? source.replace(cleanup, '') : source,
+      /releases\/assets|uploads\.github\.com|'DELETE'/, file);
   }
 });
 

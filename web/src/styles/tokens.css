@@ -140,6 +140,77 @@
   --otv-pass-muted: color-mix(in srgb, var(--od-neutral-n0) 72%, var(--od-neutral-n11));
   --otv-pass-gold: color-mix(in srgb, var(--od-gold) 78%, var(--od-neutral-n0));
   --otv-pass-divider: color-mix(in srgb, var(--od-neutral-n0) 14%, var(--od-neutral-n11));
+
+  /* Home Seedance 2.6 dynamic showcase banner (royal-cobalt optical prism stage) */
+  --otv-sd26-font-display: var(--od-font-display), 'Songti SC', 'Noto Serif CJK SC', serif;
+  --otv-sd26-height: 238px;
+  --otv-sd26-height-narrow: 218px;
+  --otv-sd26-height-mobile: 204px;
+  --otv-sd26-radius: 16px;
+  --otv-sd26-pad-x: 42px;
+  --otv-sd26-pad-x-narrow: 28px;
+  --otv-sd26-pad-x-mobile: 20px;
+  --otv-sd26-ref-offset-top: 14px;
+  --otv-sd26-ref-offset-right: 16px;
+  --otv-sd26-ref-size: 10.5px;
+  --otv-sd26-ref-bg: rgba(8, 10, 16, 0.48);
+  --otv-sd26-ref-bg-hover: rgba(8, 10, 16, 0.72);
+  --otv-sd26-ref-ink: rgba(255, 255, 255, 0.88);
+  --otv-sd26-ref-border: rgba(255, 255, 255, 0.16);
+  --otv-sd26-ref-border-hover: rgba(255, 255, 255, 0.34);
+  --otv-sd26-toggle-size: 28px;
+  --otv-sd26-cta-size: 13.5px;
+  --otv-sd26-cta-pad-y: 10px;
+  --otv-sd26-cta-pad-left: 22px;
+  --otv-sd26-cta-pad-right: 19px;
+  --otv-sd26-eyebrow-size: 11px;
+  --otv-sd26-bg: #03091f;
+  --otv-sd26-bg-filter: brightness(0.82) saturate(1.04);
+  --otv-sd26-video-filter: brightness(0.74) contrast(1.08) saturate(1.06);
+  --otv-sd26-shadow:
+    0 22px 56px rgba(2, 8, 30, 0.66),
+    0 0 0 1px rgba(147, 197, 253, 0.22),
+    inset 0 1px 0 rgba(224, 242, 254, 0.16);
+  --otv-sd26-shadow-hover:
+    0 24px 62px rgba(37, 99, 235, 0.28),
+    0 0 0 1px rgba(186, 230, 253, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  --otv-sd26-stage-mask: linear-gradient(
+    96deg,
+    transparent 0%,
+    transparent 11%,
+    rgba(0, 0, 0, 0.56) 24%,
+    rgba(0, 0, 0, 0.94) 40%,
+    #000000 56%
+  );
+  --otv-sd26-stage-scrim: linear-gradient(
+    180deg,
+    rgba(3, 10, 32, 0.28) 0%,
+    rgba(3, 10, 32, 0.14) 36%,
+    rgba(3, 10, 32, 0.16) 68%,
+    rgba(3, 10, 32, 0.44) 100%
+  );
+  --otv-sd26-flare-mask: linear-gradient(90deg, transparent 22%, #000000 46%, transparent 76%);
+  --otv-sd26-eyebrow-ink: #bae6fd;
+  --otv-sd26-spark-ink: #7dd3fc;
+  --otv-sd26-ink: #ffffff;
+  --otv-sd26-wordmark-shadow: 0 6px 28px rgba(3, 14, 52, 0.55);
+  --otv-sd26-wordmark-size: 56px;
+  --otv-sd26-wordmark-size-narrow: 44px;
+  --otv-sd26-wordmark-size-mobile: 36px;
+  --otv-sd26-ver-grad: linear-gradient(135deg, #ffffff 10%, #bae6fd 58%, #38bdf8 100%);
+  --otv-sd26-ver-glow: drop-shadow(0 0 18px rgba(56, 189, 248, 0.42));
+  --otv-sd26-tagline-ink: rgba(240, 249, 255, 0.94);
+  --otv-sd26-tagline-shadow: 0 2px 12px rgba(2, 10, 36, 0.65);
+  --otv-sd26-tagline-size: 15px;
+  --otv-sd26-tagline-size-en: 14.5px;
+  --otv-sd26-tagline-size-narrow: 13px;
+  --otv-sd26-cta-bg: #ffffff;
+  --otv-sd26-cta-bg-hover: #e0f2fe;
+  --otv-sd26-cta-ink: #061436;
+  --otv-sd26-cta-shadow: 0 8px 28px rgba(56, 189, 248, 0.34);
+  --otv-sd26-cta-shadow-hover: 0 10px 32px rgba(125, 211, 252, 0.52);
+  --otv-sd26-spec-ink: rgba(186, 230, 253, 0.74);
   --otv-viz-1: var(--od-gold);
   --otv-viz-2: var(--otv-text-2);
   --otv-viz-3: var(--otv-text-3);
@@ -363,4 +434,31 @@
     inset 0 -1px 0 0 color-mix(in srgb, var(--od-neutral-n11) 28%, transparent),
     0 14px 32px -10px color-mix(in srgb, var(--od-neutral-n11) 76%, transparent),
     0 4px 10px color-mix(in srgb, var(--od-neutral-n11) 42%, transparent);
+}
+
+/* The split campaign keeps a dark surface on both application themes. */
+.otv-announcement[data-campaign],
+.otv-campaign-backdrop {
+  --otv-campaign-banner: radial-gradient(46% 240% at 84% 50%, rgb(146 98 255 / 52%), rgb(96 52 218 / 28%) 42%, transparent 78%), #040213;
+  --otv-campaign-shade: linear-gradient(90deg, #040213 46%, rgb(4 2 19 / 45%) 74%, rgb(4 2 19 / 18%));
+  --otv-campaign-shade-stacked: linear-gradient(180deg, rgb(4 2 19 / 92%), rgb(4 2 19 / 72%) 55%, rgb(4 2 19 / 48%));
+  --otv-campaign-bg: #070514;
+  --otv-campaign-scrim: linear-gradient(90deg, transparent 62%, rgb(7 5 20 / 48%) 80%, rgb(7 5 20 / 90%) 94%, var(--otv-campaign-bg));
+  --otv-campaign-scrim-stacked: linear-gradient(180deg, transparent 54%, rgb(7 5 20 / 56%) 80%, var(--otv-campaign-bg));
+  --otv-campaign-backdrop: rgb(0 0 0 / 66%);
+  --otv-campaign-shadow: 0 24px 60px rgb(0 0 0 / 48%), 0 0 0 1px rgb(255 255 255 / 8%);
+  --otv-campaign-title: linear-gradient(92deg, var(--od-neutral-n0) 4%, #e4d4ff 48%, #a97dff);
+  --otv-campaign-text: rgb(226 218 252 / 72%);
+  --otv-campaign-close: rgb(235 228 255 / 56%);
+  --otv-campaign-link: #ceb2ff;
+  --otv-campaign-accent: #b58cff;
+  --otv-campaign-ink: #0b071e;
+  --otv-campaign-hover: #f2f2f6;
+  --otv-campaign-glow: 0 0 8px rgb(165 120 255 / 22%);
+  --otv-campaign-radius: 22px;
+  --otv-campaign-title-latin: clamp(18.5px, 1.85vw, 22px);
+  --otv-campaign-cta-size: 14.5px;
+  --otv-campaign-offer-size: 13.5px;
+  --otv-campaign-caption-size: 11.5px;
+  --otv-campaign-digit-gap: 3px;
 }

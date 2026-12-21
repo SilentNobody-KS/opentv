@@ -16,6 +16,7 @@
 
 import { describeDisplay } from './display.mjs';
 import { modelDirectory, verifiedWeights } from './weights.mjs';
+import { probeTelaService } from './tela-probe.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -431,11 +432,12 @@ async function probeServices(port, installDir, hardware) {
   const h3NcnnReady = Boolean(h3NcnnBin && h3NcnnHasWeights);
   const h3NcnnCachedGb = h3NcnnHasWeights ? 0 : cachedH3NcnnWeightGb(h3NcnnModelDir);
 
-  const [statsRes, objInfoRes, sglang30k, sglang8k] = await Promise.all([
+  const [statsRes, objInfoRes, sglang30k, sglang8k, telaService] = await Promise.all([
     fetchJson(`${comfyBaseUrl}/system_stats`),
     fetchJson(`${comfyBaseUrl}/object_info`),
     fetchJson('http://127.0.0.1:30000/v1/models'),
     fetchJson('http://127.0.0.1:8000/v1/models'),
+    probeTelaService(fetchJson, findBinaryOnPath),
   ]);
 
   // Determine whether port 8188 is FreeVideo or generic ComfyUI
@@ -489,6 +491,7 @@ async function probeServices(port, installDir, hardware) {
 
   // Build LocalH3ServiceInfo[]
   const services = [
+    telaService,
     {
       engine: 'freevideo',
       running: freeVideoRunning,
@@ -571,14 +574,7 @@ function buildCommands() {
 
 function evaluateRecommendation(hardware, services) {
   const byEngine = new Map(services.map((s) => [s.engine, s]));
-  const runningHttp =
-    byEngine.get('freevideo')?.running
-      ? byEngine.get('freevideo')
-      : byEngine.get('comfyui')?.running
-        ? byEngine.get('comfyui')
-        : byEngine.get('sglang')?.running
-          ? byEngine.get('sglang')
-          : undefined;
+  const runningHttp = ['tela', 'freevideo', 'comfyui', 'sglang'].map((k) => byEngine.get(k)).find((s) => s?.running);
   const h3cReady = byEngine.get('h3c')?.running ? byEngine.get('h3c') : undefined;
   const h3NcnnReady = byEngine.get('h3-ncnn')?.running ? byEngine.get('h3-ncnn') : undefined;
   const activeService = runningHttp ?? h3cReady ?? h3NcnnReady;
@@ -605,7 +601,11 @@ function evaluateRecommendation(hardware, services) {
 
   if (hasStrongNvidia) {
     canRunLocally = true;
-    if (byEngine.get('comfyui')?.running) {
+    if (byEngine.get('tela')?.running) {
+      recommendedEngine = 'tela';
+      recommendationCode = 'nvidia_tela_running';
+      summary = `${nvidiaLabel} (${hardware.vramGb} GB VRAM, SM ${hardware.computeCapability}) detected with BYO Tela server already running on :8765 — ready to connect.`;
+    } else if (byEngine.get('comfyui')?.running) {
       recommendedEngine = 'comfyui';
       recommendationCode = 'nvidia_comfyui_running';
       summary = `${nvidiaLabel} (${hardware.vramGb} GB VRAM, SM ${hardware.computeCapability}) detected with ComfyUI already running — ready to connect.`;
@@ -624,7 +624,11 @@ function evaluateRecommendation(hardware, services) {
     }
   } else if (hasStrongApple) {
     canRunLocally = true;
-    if (byEngine.get('comfyui')?.running) {
+    if (byEngine.get('tela')?.running) {
+      recommendedEngine = 'tela';
+      recommendationCode = 'apple_tela_running';
+      summary = `${hardware.gpuName || 'Apple Silicon'} (${hardware.totalRamGb} GB unified RAM) detected with BYO Tela server running on :8765 — ready to connect.`;
+    } else if (byEngine.get('comfyui')?.running) {
       recommendedEngine = 'comfyui';
       recommendationCode = 'apple_comfyui_running';
       summary = `${hardware.gpuName || 'Apple Silicon'} (${hardware.totalRamGb} GB unified RAM) detected with ComfyUI running — ready to connect.`;

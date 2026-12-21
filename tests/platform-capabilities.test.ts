@@ -240,6 +240,39 @@ test('OPEND-7290: Pro login resolves all four keyless presets to available works
   assert.deepEqual(state().userSettings.defaultModels, DEFAULT_MODEL_BY_MODALITY);
 });
 
+test('web sign-in only opens a fallback once for the login started in this tab', async t => {
+  const { store, timers, apiUrl } = await storeFixture(t);
+  const opened: string[] = [];
+  Object.assign(window, { open: (url: string) => opened.push(url) });
+  const pending = { ...signedOut, loginPending: true, loginId: 'first', authUrl: 'https://open-design.ai/mock' };
+  let account: AccountStatus = pending;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/login') || url === apiUrl('/account/status?refresh=true')) return Response.json({ account });
+    if (url.startsWith(apiUrl('/models'))) return Response.json({ models: [] });
+    throw new Error('Unexpected request');
+  });
+
+  const state = store.useAppStore.getState;
+  await state().loginOpenDesign();
+  account = { ...signedOut, loginError: 'timeout' };
+  await timers.pop()!();
+  assert.equal(state().loginNotice, 'timeout');
+  account = { ...pending, loginId: 'other-tab', browserOpenFailed: true };
+  await state().syncAccountOnReturn();
+  assert.equal(state().accountStatus.loginId, 'other-tab');
+  assert.deepEqual(opened, []);
+
+  account = { ...pending, loginId: 'retry' };
+  await state().loginOpenDesign();
+  assert.deepEqual(opened, []);
+  account = { ...account, browserOpenFailed: true };
+  await timers.pop()!();
+  assert.deepEqual(opened, [pending.authUrl]);
+  await timers.pop()!();
+  await state().loginOpenDesign();
+  assert.deepEqual(opened, [pending.authUrl]);
+});
+
 test('standalone store uses the account, catalog, pricing and settings boundaries', async (t) => {
   const { store, storage, timers, apiUrl, BillingNotice } = await storeFixture(t);
   assert.equal(apiUrl(), standaloneApiPrefix);

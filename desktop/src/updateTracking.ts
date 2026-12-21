@@ -14,7 +14,7 @@ const categories = [
 ] as const;
 export type UpdateErrorCategory = typeof categories[number];
 type Check = { install_location?: MacLocation; trigger: UpdateTrigger; metadata_only: boolean };
-type Install = { target: string; mode: 'quit' | 'restart' };
+type Install = { target: string; mode: 'quit' | 'restart' | 'startup' };
 type Failure = { outcome: 'failure'; error_category: UpdateErrorCategory };
 type Prompt = { target: string; prompt: 'restart' | 'release' | 'notification' | 'banner' | 'settings' };
 export type UpdateEvent =
@@ -25,7 +25,8 @@ export type UpdateEvent =
   | ({ type: 'prompt_shown' } & Prompt)
   | ({ type: 'prompt_choice'; choice: 'restart_install' | 'later' | 'open_download' | 'skip_version' } & Prompt)
   | ({ type: 'prompt_failed'; action: 'show' | 'open' | 'skip' } & Prompt & Failure)
-  | { type: 'install_skipped'; target?: string; reason: 'offline' | 'withdrawn' | 'location'; install_location?: MacLocation }
+  | { type: 'install_skipped'; target?: string; mode?: 'startup'; reason: 'offline' | 'withdrawn' | 'location' |
+      'launch_args' | 'already_attempted' | 'not_newer' | 'policy' | 'elevation' | 'verification' | 'busy' | 'storage'; install_location?: MacLocation }
   | ({ type: 'install_started' } & Install)
   | ({ type: 'install_finished' } & Install & ({ outcome: 'success' } | Failure));
 
@@ -187,6 +188,7 @@ export function createUpdateTracking(
   const backlog: object[] = [];
   const attempts = Array.isArray(saved) ? saved.slice(-8) : [];
   const pendingInstall = read(marker);
+  const failedStartup = new Set<string>();
   const seen = new Set<string>();
   const submit: (() => void)[] = [];
   // A crash can leave the same attempt in both files.
@@ -200,7 +202,7 @@ export function createUpdateTracking(
     const category = categories.find(value => value === pending.error_category);
     const observedAt = Number.isSafeInteger(pending.observedAt) && pending.observedAt > 0 ? pending.observedAt : Date.now();
     const observed = pending.observed === undefined ? current : updateVersion(pending.observed);
-    if (tracker.isActive() && target && (mode === 'restart' || mode === 'quit') &&
+    if (tracker.isActive() && target && (mode === 'restart' || mode === 'quit' || mode === 'startup') &&
         (category || (pending.error_category === undefined && observed))) {
       const retryStart = pending.retryStart === true && from !== 'unknown';
       const startId = eventUuid(pending.startId);
@@ -215,6 +217,7 @@ export function createUpdateTracking(
       }
       const downloadMs = Number.isSafeInteger(pending.downloadMs) && pending.downloadMs >= 0 ? pending.downloadMs : undefined;
       const error = category ?? (target !== observed ? 'not_applied' : undefined);
+      if (mode === 'startup' && error) failedStartup.add(target);
       const sessionId = parseTrackingUuid(pending.sessionId);
       const resultSession = parseTrackingUuid(pending.resultSession) ?? (category ? sessionId : tracker.processSessionId);
       submit.push(() => {
@@ -282,5 +285,5 @@ export function createUpdateTracking(
     return result;
   }
 
-  return { report, flush };
+  return { report, flush, failedStartup };
 }

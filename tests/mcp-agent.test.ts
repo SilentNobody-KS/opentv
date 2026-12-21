@@ -20,6 +20,7 @@ import {
 import { extractProjectEntities } from '../server/projects/entities.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { interactiveTools, requiredFields, type InputSchema } from './interactive-mcp.test.ts';
+import { mockVela } from './fixtures/mock-vela.ts';
 import { makeValidPng } from './fixtures/media.ts';
 import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS, DISPLAY_NAMES } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
@@ -268,34 +269,8 @@ exec sleep 30
     }, async (t) => {
       const home = await makeTempDir('opentv-account-');
       const configPath = path.join(home, 'settings.json');
-      const vela = path.join(home, 'vela');
       const authUrl = 'https://open-design.ai/authorize?code=sample';
-      await writeFile(vela, `#!/bin/sh
-cd "$AMR_HOME" || exit 1
-case "$1" in
-  --version) echo mock ;;
-  whoami) test -f confirmed && echo 'ID: private-identity' ;;
-  login)
-    echo started >> launches
-    echo $$ > pid
-    if test -f silent; then exec sleep 30; fi
-    if test -f rejected; then
-      echo 'Open this URL to continue:'
-      echo 'https://open-design.ai/authorize?access_token=private-value'
-      exec sleep 30
-    fi
-    echo 'Cookie: private-cookie' >&2
-    if test -f unavailable; then echo 'token=private-value' >&2; exit 1; fi
-    sleep 0.1
-    echo 'Open this URL to continue:'
-    echo '${authUrl}'
-    for i in $(seq 1 200); do
-      test -f confirmed && exit 0
-      sleep 0.05
-    done
-    exit 1 ;;
-esac
-`, { mode: 0o700 });
+      const { vela, apiUrl } = await mockVela(t, home, authUrl);
       const env = {
         OPENTV_HOME: home, HOME: home, AMR_HOME: home, XDG_DATA_HOME: home,
         OPENTV_CONFIG_PATH: configPath, OPENTV_VELA_BIN: vela, OPENTV_TELEMETRY: '0',
@@ -381,7 +356,7 @@ esac
         ] }));
         assert.equal((await status()).mode, 'byok');
         await writeFile(path.join(home, 'config.json'), JSON.stringify({
-          profiles: { prod: { controlKey: 'private-control', runtimeKey: 'private-runtime' } },
+          profiles: { prod: { apiUrl, controlKey: 'private-control', runtimeKey: 'private-runtime' } },
         }));
         await writeFile(path.join(home, 'confirmed'), '');
         await assertStopped();

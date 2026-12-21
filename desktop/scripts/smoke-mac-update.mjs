@@ -29,7 +29,7 @@ try {
       command: join(contents, 'Frameworks', helper + '.app', 'Contents', 'MacOS', helper),
       args: [join(contents, 'Resources', 'app-server', 'mcp', 'index.mjs')],
       cwd: home,
-      env: { HOME: home, PATH: '', OPENTV_TELEMETRY: '0', ELECTRON_RUN_AS_NODE: '1' },
+      env: { HOME: home, PATH: '', OPENTV_TELEMETRY: '0', DO_NOT_TRACK: '1', ELECTRON_RUN_AS_NODE: '1' },
     });
     try {
       await client.connect(transport);

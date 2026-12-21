@@ -748,7 +748,7 @@ export class AdaptService {
     return { match: found ? await this.summary(found.id) : null };
   }
 
-  async analyzeReference(input: AnalyzeReferenceInput): Promise<{ analysis: AdaptAnalysis; reused: boolean }> {
+  async analyzeReference(input: AnalyzeReferenceInput, preparedFile?: string): Promise<{ analysis: AdaptAnalysis; reused: boolean }> {
     const { videoFile, videoUrl, startSec, endSec } = input;
     if (!videoFile && input.fileHash) throw new RemakeError(400, 'INVALID_INPUT', 'Missing video upload.');
     if (videoFile) checkSize(videoFile.buffer.length);
@@ -769,7 +769,7 @@ export class AdaptService {
       let downloaded: string | undefined;
       if (!input.storyText?.trim()) await mkdir(scratch);
       if (videoUrl) {
-        downloaded = await this.download(videoUrl, scratch);
+        downloaded = preparedFile ?? await this.download(videoUrl, scratch);
         const digest = createHash('sha256');
         for await (const chunk of createReadStream(downloaded)) digest.update(chunk);
         const contentKey = fingerprint({ fileHash: digest.digest('hex'), startSec, endSec });

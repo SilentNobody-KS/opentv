@@ -568,11 +568,13 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
       configPath,
       templatesPath,
       webDistDir: WEB_DIST_DIR,
+      skills: { sourceMode: 'repository', includeCustom: false },
     });
     const { url: baseUrl } = await handle.listen(0);
 
     // A bound session can load before the slower account status response.
     const accountReady = Promise.withResolvers<void>();
+    const skillsReady = Promise.withResolvers<void>();
     let userId = 'A';
     t.mock.method(handle.providers, 'getAgentSessionIdentity', async () => ({
       owner: userId + '/studio', login: 'login-' + userId,
@@ -626,6 +628,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
 
     t.after(async () => {
       accountReady.resolve();
+      skillsReady.resolve();
       await handle.close();
     });
     {
@@ -794,9 +797,24 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
         el.getAttribute('data-composer-mode'),
       );
       assert.equal(modeValBefore, 'auto');
+      // Aim at Plan before the lazy skill list arrives, then click that same point.
+      const listCatalog = handle.skillStore.listCatalog.bind(handle.skillStore);
+      const catalog = t.mock.method(handle.skillStore, 'listCatalog', async (...args: Parameters<typeof listCatalog>) => {
+        await skillsReady.promise;
+        return listCatalog(...args);
+      });
       await page.type('.otv-agent-composer-box textarea', '/');
-      await page.waitForSelector('.otv-slash-popover [data-slash-cmd="/plan"]', { timeout: 5_000 });
-      await page.click('.otv-slash-popover [data-slash-cmd="/plan"]');
+      const plan = '.otv-slash-popover [data-slash-cmd="/plan"]';
+      await page.waitForSelector(plan, { visible: true, timeout: 5_000 });
+      const point = await page.$eval(plan, button => {
+        const rect = button.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.move(point.x, point.y);
+      skillsReady.resolve();
+      await page.waitForSelector('[data-testid^="agent-slash-skill-"]', { timeout: 5_000 });
+      catalog.mock.restore();
+      await page.mouse.click(point.x, point.y);
       await page.waitForFunction(
         () => document.querySelector('.otv-agent-composer-box')?.getAttribute('data-composer-mode') === 'plan',
         { timeout: 5_000 },

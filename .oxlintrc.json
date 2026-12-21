@@ -29,7 +29,7 @@
       }
     },
     {
-      "files": ["desktop/src/sidecar.ts"],
+      "files": ["desktop/src/sidecar.ts", "server/providers/h3-tela.ts"],
       "rules": {
         "od/no-raw-fetch": "off"
       }

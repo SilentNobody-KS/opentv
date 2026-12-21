@@ -1,10 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { loopbackFetch } from './loopback-fetch.ts';
 import type { ChildProcess } from 'node:child_process';
+
+export const voiceEnvironment = new AsyncLocalStorage<NodeJS.ProcessEnv>();
 
 // Optional third-party servers are not owned by Studio. Never discover one
 // by sending microphone audio, screen captures or transcripts to guessed ports.
 export function voiceServices(env: NodeJS.ProcessEnv) {
-  const endpoint = (raw?: string) => {
+  const endpoint = (key: string) => {
+    const raw = (voiceEnvironment.getStore() ?? env)[key];
     const url = raw && URL.parse(raw);
     if (!url || url.username || url.password || url.hash) return;
     if (url.protocol === 'https:' || (url.protocol === 'http:' &&
@@ -14,16 +18,16 @@ export function voiceServices(env: NodeJS.ProcessEnv) {
   // the UI CSP, speech routes and model inventory see the same settings.
   return {
     get streaming() {
-      const raw = endpoint(env.OPENTV_VOICE_STREAMING_ASR_URL);
+      const raw = endpoint('OPENTV_VOICE_STREAMING_ASR_URL');
       const streaming = raw && new URL(raw);
       return streaming && streaming.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(streaming.hostname)
         ? raw : undefined;
     },
-    get sensevoice() { return endpoint(env.OPENTV_VOICE_SENSEVOICE_URL); },
-    get whisper() { return endpoint(env.OPENTV_VOICE_WHISPER_URL); },
-    get dexter() { return endpoint(env.OPENTV_VOICE_DEXTER_URL)?.replace(/\/+$/, ''); },
-    get livekit() { return endpoint(env.OPENTV_VOICE_LIVEKIT_EOU_URL)?.replace(/\/+$/, ''); },
-    get mlx() { return endpoint(env.OPENTV_VOICE_LOCAL_MLX_URL); },
+    get sensevoice() { return endpoint('OPENTV_VOICE_SENSEVOICE_URL'); },
+    get whisper() { return endpoint('OPENTV_VOICE_WHISPER_URL'); },
+    get dexter() { return endpoint('OPENTV_VOICE_DEXTER_URL')?.replace(/\/+$/, ''); },
+    get livekit() { return endpoint('OPENTV_VOICE_LIVEKIT_EOU_URL')?.replace(/\/+$/, ''); },
+    get mlx() { return endpoint('OPENTV_VOICE_LOCAL_MLX_URL'); },
   };
 }
 

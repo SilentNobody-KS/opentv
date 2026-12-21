@@ -112,6 +112,13 @@ await build({
   format: 'cjs',
   external: ['electron'],
 });
+// The migration worker has its own Node context and never imports Electron.
+await build({
+  ...common, minifyIdentifiers: true, keepNames: true,
+  entryPoints: ['src/renderer-storage-worker.ts'],
+  outfile: 'dist/renderer-storage-worker.cjs',
+  format: 'cjs',
+});
 // The floating permission guide gets its own preload with only its actions.
 await build({
   ...common,

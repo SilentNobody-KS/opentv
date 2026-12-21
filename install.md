@@ -35,7 +35,8 @@ Run `npm run setup` for the **current** Agent host. It creates a fixed managed l
 
 - Default transport is **`stdio`** (via `~/.opentv/run-mcp.mjs`), which stays stable across Studio/Desktop restarts and works even before Studio starts.
 - Long-running video generation and multi-shot workflows default to a **1200s (20 min)** MCP tool timeout on Codex (`tool_timeout_sec`) and Antigravity (`timeoutSeconds`) so renders are not cut off at 60s.
-- To connect over Streamable HTTP instead (`http://127.0.0.1:41730/mcp`), add `--transport http`. Both Studio (`npm start`) and Desktop (`desktop/`) prefer port `41730` and record active runtime metadata in `~/.opentv/runtime.json`.
+- For managed Streamable HTTP, add `--transport http`. Desktop rotates its local address and session token on restart. For manual setup, select your client under Settings → MCP and copy the HTTP configuration into that client. The address alone cannot authenticate. Keep the configuration private and copy it again after restarting Desktop. To rebind a stale custom port, use Repair in the MCP panel.
+- To reconnect a voice service from versions 0.1.1–0.1.3, start it and open Settings → OpenSkydive → Check services. Verify the process on the displayed loopback port, allow only services you trust, then restart Desktop. You can revoke access in the same panel.
 - Pass `--dry-run` to preview changes without writing files, `--projects-dir /abs/path` to bind a custom workspace directory, or `--utm-source <channel>` (with optional `--utm-medium` / `--utm-campaign` / `--utm-content` / `--utm-term` / `--ref`) to record anonymous install-channel attribution when telemetry is enabled.
 
 ## 3. Start Studio and verify the real MCP handshake

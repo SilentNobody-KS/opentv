@@ -7,6 +7,13 @@ import { structuredTrackingError } from './tracking-error.ts';
 
 import { API_ENDPOINTS, endpoints } from './api-environment.ts';
 import { safeRechargeUrl } from './link-billing.ts';
+export {
+  isAutomatedTestRuntime,
+  isAutomatedUserAgent,
+  isDevModeTelemetryDisabled,
+  isLocalDevPortHost,
+  isTelemetryForceDisabled,
+} from './tracking-guards.ts';
 
 export const OPENTV_PRODUCT = 'opentv' as const;
 export const DEFAULT_TRACERT_ENDPOINT = API_ENDPOINTS.prod.tracert;
@@ -81,7 +88,7 @@ export const OPENTV_FEEDBACK_REASONS = [
 export type OpenTvFeedbackReason = (typeof OPENTV_FEEDBACK_REASONS)[number];
 
 export const OPENTV_HOOK_IDS = [
-  'home_banner_pricing',
+  'home_banner_pricing', 'home_campaign_pricing',
   'sidebar_pricing',
   'canvas_header_pricing',
   'settings_usage_pricing',
@@ -180,6 +187,7 @@ export interface BrowserTrackingRuntimeConfig {
   readonly locked: boolean;
   readonly reason: TrackingLockReason;
   readonly tracert: BrowserTracertConfig | null;
+  readonly deviceId?: string | null;
   readonly installUtm?: UtmTouch | null;
 }
 
@@ -342,16 +350,11 @@ const FORBIDDEN_PROPERTY_KEYS = /* @__PURE__ */ new Set([
   'email',
   'authorization',
   'cookie',
-  'rootdir',
-  'root_dir',
+  'rootdir', 'root_dir',
   'sourcedir',
   'source_dir',
   'skillsdirectory',
   'skills_directory',
-  'filepath',
-  'file_path',
-  'abspath',
-  'abs_path',
   'stderr',
   'stdout',
 ]);
@@ -414,40 +417,6 @@ export function normalizeTracertEnvironment(raw: unknown): TracertEnvironment | 
   if (!value || value === 'prod' || value === 'production') return 'prod';
   if (value === 'test') return 'test';
   return null;
-}
-
-export function isTelemetryForceDisabled(
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
-  const rawTelemetry = env.OPENTV_TELEMETRY?.trim().toLowerCase();
-  if (rawTelemetry === '0' || rawTelemetry === 'false' || rawTelemetry === 'off') return true;
-  const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
-  return dnt === '1' || dnt === 'true';
-}
-
-export function isAutomatedTestRuntime(
-  env: Readonly<Record<string, string | undefined>>,
-  execArgv: readonly string[] = [],
-): boolean {
-  if (env.NODE_ENV?.trim().toLowerCase() === 'test') return true;
-  if (env.NODE_TEST_CONTEXT || env.JEST_WORKER_ID) return true;
-  if (env.VITEST || env.TEST_WORKER_INDEX) return true;
-  const ci = env.CI?.trim().toLowerCase();
-  if (ci === '1' || ci === 'true') return true;
-  return execArgv.some((arg) => arg === '--test' || arg.startsWith('--test-'));
-}
-
-export function isDevModeTelemetryDisabled(
-  env: Readonly<Record<string, string | undefined>>,
-  argv: readonly string[] = [],
-  environment = normalizeTracertEnvironment(env.OPENTV_TRACERT_ENV),
-  bundled = false,
-): boolean {
-  if (environment === 'test') return false;
-  if (env.OPENTV_DESKTOP_PACKAGED === '0') return true;
-  if (!bundled && (env.NODE_ENV?.trim().toLowerCase() === 'development' || env.OPENTV_DESKTOP_APP === '1')) return true;
-  const rawDev = env.OPENTV_DEV_MODE?.trim().toLowerCase();
-  return rawDev === '1' || rawDev === 'true' || argv.includes('--dev');
 }
 
 export function resolveTrackingPage(pathname?: string | null): OpenTvTrackingPage {
@@ -664,7 +633,9 @@ export function normalizeFeedbackReasons(
 function isForbiddenKey(key: string): boolean {
   const normalized = key.trim().toLowerCase();
   if (!normalized || normalized.length > MAX_KEY_LENGTH) return true;
-  return FORBIDDEN_PROPERTY_KEYS.has(normalized);
+  return FORBIDDEN_PROPERTY_KEYS.has(normalized) ||
+    /(?:path|pathname|url|uri|href|referrer|referer|title|file_?name|(?:project|canvas|page)_?(?:name|id))$/.test(normalized) ||
+    /^(?:spm(?:_[bcd]|_pre)?|query|search|hash|fragment|file|name)$/.test(normalized);
 }
 
 function sanitizeValue(value: unknown, depth: number): unknown {
@@ -673,6 +644,7 @@ function sanitizeValue(value: unknown, depth: number): unknown {
     return Number.isFinite(value) ? value : undefined;
   }
   if (typeof value === 'string') {
+    if (/(?:^|\s)(?:[a-z][\w+.-]*:\/\/|[a-z]:[\\/]|[~/]?\/|\\\\)|\/projects\//i.test(value)) return undefined;
     return value.length > MAX_STRING_LENGTH ? value.slice(0, MAX_STRING_LENGTH) : value;
   }
   if (depth >= MAX_DEPTH) return undefined;
@@ -693,7 +665,9 @@ function sanitizeValue(value: unknown, depth: number): unknown {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (count >= MAX_OBJECT_KEYS) break;
       if (isForbiddenKey(k)) continue;
-      const sanitized = sanitizeValue(v, depth + 1);
+      const sanitized = k === 'work_id' && v !== 'none'
+        ? toTrackingWorkId(typeof v === 'string' ? v : undefined)
+        : sanitizeValue(v, depth + 1);
       if (sanitized !== undefined) {
         out[k] = sanitized;
         count += 1;
@@ -811,6 +785,7 @@ export function parseBrowserTrackingRuntimeConfig(
     });
   }
 
+  const deviceId = parseTrackingUuid(record.deviceId);
   const installUtm = sanitizeUtmTouch(record.installUtm);
   return Object.freeze({
     enabled: true,
@@ -823,6 +798,7 @@ export function parseBrowserTrackingRuntimeConfig(
       environment,
       appVersion,
     }),
+    ...(deviceId ? { deviceId } : {}),
     ...(installUtm ? { installUtm } : {}),
   });
 }

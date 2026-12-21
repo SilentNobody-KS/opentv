@@ -252,10 +252,12 @@ export function getLocalH3SystemRequirementsCopy(locale?: string): LocalH3System
 }
 
 const VALID_RECOMMENDATION_CODES = new Set<LocalH3RecommendationCode>([
+  'nvidia_tela_running',
   'nvidia_comfyui_running',
   'nvidia_sglang_running',
   'nvidia_freevideo_running',
   'nvidia_freevideo_recommended',
+  'apple_tela_running',
   'apple_comfyui_running',
   'apple_sglang_running',
   'apple_freevideo_running',
@@ -284,13 +286,15 @@ export function resolveLocalH3RecommendationCode(
 
   const hw = report.hardware;
   const byEngine = new Map(report.services.map((s) => [s.engine, s]));
-  const runningHttp = byEngine.get('freevideo')?.running
-    ? byEngine.get('freevideo')
-    : byEngine.get('comfyui')?.running
-      ? byEngine.get('comfyui')
-      : byEngine.get('sglang')?.running
-        ? byEngine.get('sglang')
-        : undefined;
+  const runningHttp = byEngine.get('tela')?.running
+    ? byEngine.get('tela')
+    : byEngine.get('freevideo')?.running
+      ? byEngine.get('freevideo')
+      : byEngine.get('comfyui')?.running
+        ? byEngine.get('comfyui')
+        : byEngine.get('sglang')?.running
+          ? byEngine.get('sglang')
+          : undefined;
   const h3cReady = byEngine.get('h3c')?.running ? byEngine.get('h3c') : undefined;
   const h3NcnnReady = byEngine.get('h3-ncnn')?.running ? byEngine.get('h3-ncnn') : undefined;
   const activeService = runningHttp ?? h3cReady ?? h3NcnnReady;
@@ -309,12 +313,14 @@ export function resolveLocalH3RecommendationCode(
       (hw.gpuVendor === 'intel' && typeof hw.vramGb === 'number' && hw.vramGb >= 4));
 
   if (hasStrongNvidia) {
+    if (byEngine.get('tela')?.running) return 'nvidia_tela_running';
     if (byEngine.get('comfyui')?.running) return 'nvidia_comfyui_running';
     if (byEngine.get('sglang')?.running) return 'nvidia_sglang_running';
     if (byEngine.get('freevideo')?.running) return 'nvidia_freevideo_running';
     return 'nvidia_freevideo_recommended';
   }
   if (hasStrongApple) {
+    if (byEngine.get('tela')?.running) return 'apple_tela_running';
     if (byEngine.get('comfyui')?.running) return 'apple_comfyui_running';
     if (byEngine.get('sglang')?.running) return 'apple_sglang_running';
     if (byEngine.get('freevideo')?.running) return 'apple_freevideo_running';
@@ -384,6 +390,10 @@ export function formatLocalH3Summary(
     : `${appleName} (${hw.totalRamGb} GB unified RAM)`;
 
   switch (code) {
+    case 'nvidia_tela_running':
+      return isZh
+        ? `已检测到 ${nvidiaDesc}，本机 BYO Tela 服务（:8765）正在运行，点击「一键接入本地服务」即可使用。`
+        : `${nvidiaDesc} detected with BYO Tela server running on :8765 — click Connect to use it.`;
     case 'nvidia_comfyui_running':
       return isZh
         ? `已检测到 ${nvidiaDesc}，本机 ComfyUI 正在运行，可直接接入。`
@@ -400,6 +410,10 @@ export function formatLocalH3Summary(
       return isZh
         ? `已检测到 ${nvidiaDesc}，满足本地 MiniMax H3 运行要求，推荐使用 FreeVideo。`
         : `${nvidiaDesc} meets local MiniMax H3 requirements. FreeVideo is recommended.`;
+    case 'apple_tela_running':
+      return isZh
+        ? `已检测到 ${appleDesc}，本机 BYO Tela 服务（:8765）正在运行，可直接接入。`
+        : `${appleDesc} detected with BYO Tela server running on :8765 — ready to connect.`;
     case 'apple_comfyui_running':
       return isZh
         ? `已检测到 ${appleDesc}，本机 ComfyUI 正在运行，可直接接入。`
@@ -605,4 +619,109 @@ export function formatLocalH3NcnnGuidance(
   return isZh
     ? '点击上方「一键下载并启用」将自动在后台下载 h3-ncnn-vulkan 便携引擎（约 13–20 MB）与非量化 BF16 权重（约 130 GB，支持断点续传、国内镜像加速、SHA-256 校验与实时进度条），无需配置 Python 或 CUDA。'
     : 'Click Download & Enable above to automatically download the portable h3-ncnn-vulkan binary (~13–20 MB) and unquantized BF16 weights (~130 GB) in the background with resume, SHA-256 verification, and a live progress bar — no Python or CUDA required.';
+}
+
+export interface LocalH3ExternalServerCopy {
+  title: string;
+  badge: string;
+  expandLabel: string;
+  collapseLabel: string;
+  description: string;
+  urlLabel: string;
+  urlPlaceholder: string;
+  apiKeyLabel: string;
+  apiKeyPlaceholder: string;
+  connectCta: string;
+  connectingCta: string;
+  connectedToast: string;
+  connectFailedToast: string;
+  presetTela: string;
+  presetSglang: string;
+  presetComfy: string;
+}
+
+const LOCAL_H3_EXTERNAL_SERVER_COPY: Record<Locale, LocalH3ExternalServerCopy> = {
+  'zh-CN': {
+    title: '连接已有本地 / 局域网服务（BYO）',
+    badge: 'Tela / SGLang / ComfyUI',
+    expandLabel: '展开',
+    collapseLabel: '收起',
+    description:
+      '如果你已在本机或局域网 GPU 主机上自行启动了 tela serve（默认 :8765）、SGLang（:30000）或 ComfyUI（:8188），可直接填写地址测试并一键接入画布（不打包外部引擎）。',
+    urlLabel: '服务地址',
+    urlPlaceholder: 'http://127.0.0.1:8765 或 http://192.168.x.x:8765',
+    apiKeyLabel: 'API Key（可选）',
+    apiKeyPlaceholder: '仅当服务端启用了 --api-key 时填写',
+    connectCta: '测试并接入',
+    connectingCta: '连接中...',
+    connectedToast: '已连接并同步外部本地服务',
+    connectFailedToast: '连接外部本地服务失败',
+    presetTela: 'Tela :8765',
+    presetSglang: 'SGLang :30000',
+    presetComfy: 'ComfyUI :8188',
+  },
+  'en-US': {
+    title: 'Connect Existing Local / LAN Server (BYO)',
+    badge: 'Tela / SGLang / ComfyUI',
+    expandLabel: 'Show',
+    collapseLabel: 'Hide',
+    description:
+      'Already running your own tela serve (default :8765), SGLang (:30000), or ComfyUI (:8188) locally or on a LAN GPU machine? Verify and connect it directly without bundling external binaries.',
+    urlLabel: 'Server URL',
+    urlPlaceholder: 'http://127.0.0.1:8765 or http://192.168.x.x:8765',
+    apiKeyLabel: 'API Key (optional)',
+    apiKeyPlaceholder: 'Only needed if the server uses --api-key',
+    connectCta: 'Test & Connect',
+    connectingCta: 'Connecting...',
+    connectedToast: 'Connected external local server',
+    connectFailedToast: 'Failed to connect external server',
+    presetTela: 'Tela :8765',
+    presetSglang: 'SGLang :30000',
+    presetComfy: 'ComfyUI :8188',
+  },
+  'ja-JP': {
+    title: '既存のローカル / LAN サーバーに接続 (BYO)',
+    badge: 'Tela / SGLang / ComfyUI',
+    expandLabel: '表示',
+    collapseLabel: '折りたたむ',
+    description:
+      'ローカルまたは LAN 上の GPU マシンで tela serve (:8765)・SGLang (:30000)・ComfyUI (:8188) を起動済みの場合、URL を入力して接続テスト後にワンクリックで連携できます。',
+    urlLabel: 'サーバー URL',
+    urlPlaceholder: 'http://127.0.0.1:8765 または http://192.168.x.x:8765',
+    apiKeyLabel: 'API Key（任意）',
+    apiKeyPlaceholder: '--api-key を有効にした場合のみ入力',
+    connectCta: 'テストして接続',
+    connectingCta: '接続中...',
+    connectedToast: '外部ローカルサーバーに接続しました',
+    connectFailedToast: '外部ローカルサーバーへの接続に失敗しました',
+    presetTela: 'Tela :8765',
+    presetSglang: 'SGLang :30000',
+    presetComfy: 'ComfyUI :8188',
+  },
+  'ko-KR': {
+    title: '기존 로컬 / LAN 서버 연결 (BYO)',
+    badge: 'Tela / SGLang / ComfyUI',
+    expandLabel: '펼치기',
+    collapseLabel: '접기',
+    description:
+      '로컬 또는 LAN GPU 머신에서 이미 tela serve(:8765), SGLang(:30000), ComfyUI(:8188)를 실행 중이라면 주소를 입력해 연결 테스트 후 바로 연동할 수 있습니다.',
+    urlLabel: '서버 주소',
+    urlPlaceholder: 'http://127.0.0.1:8765 또는 http://192.168.x.x:8765',
+    apiKeyLabel: 'API Key(선택)',
+    apiKeyPlaceholder: '서버에 --api-key를 설정한 경우에만 입력',
+    connectCta: '테스트 및 연결',
+    connectingCta: '연결 중...',
+    connectedToast: '외부 로컬 서버를 연결했습니다',
+    connectFailedToast: '외부 로컬 서버 연결에 실패했습니다',
+    presetTela: 'Tela :8765',
+    presetSglang: 'SGLang :30000',
+    presetComfy: 'ComfyUI :8188',
+  },
+};
+
+export function getLocalH3ExternalServerCopy(locale?: string): LocalH3ExternalServerCopy {
+  if (locale && locale in LOCAL_H3_EXTERNAL_SERVER_COPY) {
+    return LOCAL_H3_EXTERNAL_SERVER_COPY[locale as Locale];
+  }
+  return LOCAL_H3_EXTERNAL_SERVER_COPY['en-US'];
 }

@@ -237,6 +237,8 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     assert.equal(requests[0].stream, true);
     assert.ok(requests[0].tools.every((tool) => tool.function.name.startsWith('opentv_')));
     assert.ok(JSON.stringify(requests[0].messages).includes(`${BRAND.displayName} Director Skill`));
+    const system = requests[0].messages.filter(message => message.role === 'system');
+    assert.match(JSON.stringify(system), /isUserDefault: true/);
     assert.doesNotMatch(JSON.stringify(requests[0].messages), /UNTRUSTED_PROJECT_INSTRUCTION/);
     assert.ok(events.some((e) => e.type === 'agent:thinking'));
     assert.ok(events.some((e) => e.type === 'agent:delta'));

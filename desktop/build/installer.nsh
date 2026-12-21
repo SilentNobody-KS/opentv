@@ -29,7 +29,48 @@
   ClearErrors
 !macroend
 
+# On --updated, builder keeps or renames the existing .lnk without
+# refreshing its comment. Preserve deleted links, custom comments, arguments,
+# icons and the AppUserModelID. Only replace a shipped default on our target.
+!include Win\COM.nsh
+!macro refreshShortcut link
+  ${If} ${FileExists} "${link}"
+    System::Store S
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+    ${If} $0 P<> 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+      ${If} $1 P<> 0
+        ${IPersistFile::Load} $1 '("${link}",0).r2'
+        ${If} $2 = 0
+          ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+          ${If} $2 = 0
+          ${AndIf} $3 == "$appExe"
+            ${IShellLink::GetDescription} $0 '(.r3,${NSIS_MAX_STRLEN}).r2'
+            ${If} $2 = 0
+              ${If} $3 S== "OpenDesign TV cross-platform Electron desktop shell for macOS, Windows, and Linux."
+              ${OrIf} $3 S== "OpenTV cross-platform Electron desktop shell for macOS, Windows, and Linux."
+                ${IShellLink::SetDescription} $0 '("${APP_DESCRIPTION}").r2'
+                ${If} $2 = 0
+                  ${IPersistFile::Save} $1 '("${link}",1)'
+                ${EndIf}
+              ${EndIf}
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+        ${IUnknown::Release} $1 ""
+      ${EndIf}
+      ${IUnknown::Release} $0 ""
+    ${EndIf}
+    System::Store L
+    ClearErrors
+  ${EndIf}
+!macroend
+
 !macro customInstall
+  ${If} $keepShortcuts == "true"
+    !insertmacro refreshShortcut "$newStartMenuLink"
+    !insertmacro refreshShortcut "$newDesktopLink"
+  ${EndIf}
   !if "${APP_ID}" == "io.opentv.desktop"
     !insertmacro quoteProjectHandler "odtv"
     !insertmacro quoteProjectHandler "opendesign-tv.zip"

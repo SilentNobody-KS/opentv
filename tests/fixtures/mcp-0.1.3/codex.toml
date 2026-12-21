@@ -1,0 +1,3 @@
+[mcp_servers.opentv]
+url = "http://127.0.0.1:49201/mcp"
+tool_timeout_sec = 1200

@@ -1160,7 +1160,6 @@ async function planTurnWithCloudRouter(input: {
 
 export function voiceCompanionRoutes(providers?: ProviderService, env = voiceEnv): Hono {
   const routes = new Hono();
-
   routes.get('/amphion-worker.js', c => {
     const enabled = c.req.query('duplex') === '1' && c.req.header('sec-fetch-dest') === 'worker'
       && c.req.header('sec-fetch-site') === 'same-origin';
@@ -1171,7 +1170,8 @@ export function voiceCompanionRoutes(providers?: ProviderService, env = voiceEnv
     const speechOnly = c.req.query('speech') === '1';
     const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] =
       await voiceReadiness(voice, c.req.raw, speechOnly);
-    const speech = { streamingAsrReady, streamingAsrWsUrl: streamingAsrWsUrl(), sensevoiceReady, whisperReady };
+    const speech = { streamingAsrReady, streamingAsrWsUrl: streamingAsrWsUrl(), sensevoiceReady, whisperReady,
+      ...(voice.sensevoice || voice.whisper ? { transcriptionConfigured: true } : {}) };
     const endpoint = amphionEndpoint(c.req.query('duplex') === '1', env);
     if (speechOnly && !endpoint) return c.json(speech);
     const amphion = await probeAmphionLiveStatus(endpoint, c.req.raw.signal, speechOnly);

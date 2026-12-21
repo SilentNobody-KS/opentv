@@ -676,6 +676,9 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
 
       if (useOriginalAudio) {
         const afParts: string[] = [];
+        const playedSec = (sourceSec: number) => Math.min(
+          Math.max(0, sourceSec - Math.max(0, clip.trimStartSec ?? 0)) / speed,
+          trimSourceDur !== undefined ? trimSourceDur / speed : clip.durationSec && clip.durationSec > 0 ? clip.durationSec : Infinity);
         if (speed !== 1) {
           afParts.push(`atempo=${speed.toFixed(4)}`);
         }
@@ -686,19 +689,16 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
         // Only touch the inside edges of hard cuts. Existing transitions
         // already have acrossfade, and the final audio mix comes later.
         if (options.smoothClipAudio && options.clips.length > 1) {
-          const remaining = Math.max(0, probe.durationSec - Math.max(0, clip.trimStartSec ?? 0));
-          const limit = trimSourceDur !== undefined ? trimSourceDur / speed :
-            clip.durationSec && clip.durationSec > 0 ? clip.durationSec : Infinity;
-          const seconds = Math.min(remaining / speed, limit);
+          const seconds = playedSec(probe.durationSec);
           const fade = Math.min(0.008, seconds / 4);
           if (fade > 0 && i > 0 && !transitions[i]) afParts.push(`afade=t=in:d=${fade.toFixed(6)}`);
           if (fade > 0 && i + 1 < options.clips.length && !transitions[i + 1]) {
             afParts.push(`afade=t=out:st=${(seconds - fade).toFixed(6)}:d=${fade.toFixed(6)}`);
           }
         }
-        if (afParts.length > 0) {
-          args.push('-af', afParts.join(','));
-        }
+        // Sound that ends before its picture would pull later clips' sound forward across transitions.
+        afParts.push(`apad=whole_dur=${playedSec(probe.videoDurationSec ?? probe.durationSec).toFixed(6)}`);
+        args.push('-af', afParts.join(','));
         args.push('-map', '0:v:0', '-map', '0:a:0');
       } else {
         args.push('-map', '0:v:0', '-map', '1:a:0', '-shortest');
@@ -899,8 +899,9 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
         audioInputsForMix.push(label);
       }
 
+      // End the sound with the picture here. An output limit such as -shortest also drops copied video frames.
       filterParts.push(
-        `${audioInputsForMix.join('')}amix=inputs=${audioInputsForMix.length}:duration=first:dropout_transition=2:normalize=0[aout]`,
+        `${audioInputsForMix.join('')}amix=inputs=${audioInputsForMix.length}:duration=first:dropout_transition=2:normalize=0,atrim=end=${stitchedProbe?.videoDurationSec ?? totalVideoDur}[aout]`,
       );
 
       mixArgs.push(
@@ -920,7 +921,6 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
         '44100',
         '-ac',
         '2',
-        '-shortest',
         '-movflags',
         '+faststart',
         mixedPath,

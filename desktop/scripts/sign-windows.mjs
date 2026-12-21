@@ -69,7 +69,7 @@ export function windowsSigning(env, run = spawnSync, sleep = sleepSync) {
     const file = basename(path) === 'elevate.exe' ? 'resources/elevate.exe'
       : relative(resolve('release/win-unpacked'), path).split(sep).join('/');
     const vendor = !isAbsolute(file) && !file.startsWith('../') &&
-      !/^(OpenTV\.exe|OpenTV_wer\.dll|Uninstall OpenTV\.exe|resources\/app-server\/(media\/(ffmpeg|ffprobe)|connector\/vela)\.exe)$/i.test(file);
+      !/^(OpenTV\.exe|OpenTV_wer\.dll|Uninstall OpenTV\.exe|resources\/app-server\/(media\/(ffmpeg|ffprobe)|connector\/vela|resolver\/yt-dlp)\.exe)$/i.test(file);
     if (vendor && run(SIGNTOOL_PATH, ['verify', '/pa', '/all', path], { stdio: 'ignore' }).status === 0) {
       console.log(`Preserving trusted vendor signature on ${file}`);
       vendors[file] = createHash('sha256').update(readFileSync(path)).digest('hex');

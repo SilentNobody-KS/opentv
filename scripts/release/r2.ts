@@ -4,8 +4,11 @@ import { createWriteStream, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { channelObjects, compareVersions, compatPayloadPairs, partial, setFloor, type Rollout } from './channel.ts';
-import { artifactPrefixes, sha256, sums, type Manifest } from './manifest.ts';
+import { liveRollout, loadStartRollout } from './default-rollout.ts';
+import { artifactPrefixes, sha256, sums, versionOf, type Manifest } from './manifest.ts';
+import { installerOnlyRelease } from './published-assets.ts';
 import { retryPublic } from './verify-public.ts';
 
 const testInstallScriptPath = fileURLToPath(new URL('./install-test-mac.sh', import.meta.url));
@@ -82,11 +85,37 @@ export function installScriptKey(manifest: Manifest) {
   return `${BRAND.internal.updateFeedPrefix}/${manifest.channel}/install.sh`;
 }
 
-export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, percentage?: Rollout,
+// Public feeds can lag R2. In particular, staging writes rollout.json before
+// either feed, so two old feeds do not prove that this is a first publication.
+function confirmImplicitRollout(manifest: Manifest, dir: string, store: Store, planned?: Rollout) {
+  const root = `${BRAND.internal.updateFeedPrefix}/${manifest.channel}/`;
+  const path = join(dir, 'previous');
+  const read = (name: string) => store.get(root + name, path) ? readFileSync(path, 'utf8') : undefined;
+  const record = read('rollout.json');
+  const staged = record === undefined ? { active: false } : JSON.parse(record);
+  if (staged?.active !== false && (staged?.channel !== manifest.channel || versionOf(staged.tag) !== staged.version)) {
+    throw new Error('Invalid R2 rollout.json. Verify the channel and pass staging_percentage explicitly.');
+  }
+  const active = staged.active !== false && staged.version === manifest.version;
+  const origin = liveRollout(manifest.version, { mac: read('latest-mac.yml'), windows: read('latest.yml') });
+  if (!active && !partial(planned) && (origin === null || !partial(origin))) return;
+  if (active && staged.tag === manifest.tag && partial(planned) && isDeepStrictEqual(planned, origin)) return;
+  throw new Error(`Cannot confirm the active rollout for ${manifest.tag} against R2. ` +
+    'Pass staging_percentage or both mac_percentage and windows_percentage explicitly.');
+}
+
+export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, requested?: Rollout,
   minVersion?: string, verifyEvidence?: (promoting: boolean) => void, pendingPromotion?: () => boolean, brandPrefix?: string) {
+  const implicit = latestRelease && manifest.channel === 'stable' && requested === undefined;
+  const percentage = implicit ? loadStartRollout(dir) : requested;
   // Check the pin before writing even the first versioned object.
   const installer = latestRelease && manifest.channel === 'test' ? renderTestInstaller(process.env.APPLE_TEAM_ID) : undefined;
   const previous = join(dir, 'previous');
+  async function verifyUpload(key: string, digest: string) {
+    if (installerOnlyRelease(manifest) && (!store.get(key, previous) || await sha256(previous) !== digest)) {
+      throw new Error('R2 readback checksum mismatch: ' + key);
+    }
+  }
   const key = latestKey(manifest);
   const etag = latestRelease ? store.get(key, previous) : undefined;
   let currentVersion: string | undefined;
@@ -126,6 +155,7 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
         checkBackfill = false;
       }
       store.put(fileKey, join(dir, 'files', file.name), fileEtag);
+      await verifyUpload(fileKey, file.sha256);
     }
     await store.check(file.url, file.size);
   }
@@ -136,11 +166,13 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
       if (await sha256(previous) !== digest) throw new Error(`Refusing to overwrite ${compatKey}`);
     } else {
       store.copy(sourceKey, compatKey, { contentType: 'application/octet-stream', contentDisposition: 'attachment' });
+      await verifyUpload(compatKey, digest);
     }
     await store.check(compatUrl, size);
   }
   if (!latestRelease) return { pointersUpdated: false, status: 'Kept newer GitHub release pointers' };
   if (newerVersion) return { pointersUpdated: false, status: 'Kept newer latest.json' };
+  if (implicit) confirmImplicitRollout(manifest, dir, store, percentage);
   const objects = channelObjects(manifest, join(dir, 'files'), percentage, brandPrefix);
   if (promoting) verifyEvidence?.(true);
   if (partial(percentage)) {

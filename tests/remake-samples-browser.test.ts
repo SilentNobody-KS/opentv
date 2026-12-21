@@ -35,39 +35,6 @@ async function openStudio(context: TestContext) {
   return { page, url };
 }
 
-test('remake shows both covers and keeps a sample selectable when only its cover fails', async context => {
-  const studio = await openStudio(context);
-  if (!studio) return;
-  const { page, url } = studio;
-  await page.setRequestInterception(true);
-  let failCover = false;
-  page.on('request', request => {
-    if (failCover && request.url().endsWith('/sample-cyber-changan/cover')) {
-      return void request.respond({ status: 404 });
-    }
-    if (request.url().startsWith(url + '/') || request.url().startsWith('data:')) return void request.continue();
-    void request.abort();
-  });
-  const openSamples = async () => {
-    await page.goto(url + '/remake?lang=zh', { waitUntil: 'domcontentloaded' });
-    await page.locator('::-p-aria(内置样片[role="tab"])').click();
-    await page.waitForFunction(failed => {
-      const cards = [...document.querySelectorAll('.adp-sample')];
-      return cards.length === 2 && cards.every((card, index) =>
-        failed && index === 1 ? card.querySelector('.adp-sample-thumb svg') : card.querySelector('img')?.complete);
-    }, {}, failCover);
-  };
-  await openSamples();
-  assert.deepEqual(await page.$$eval('.adp-sample img', images =>
-    images.map(image => (image as HTMLImageElement).naturalWidth > 0)), [true, true]);
-  failCover = true;
-  await openSamples();
-  assert.equal(await page.$$eval('.adp-sample img', images => images.length), 1);
-  await page.click('.adp-sample:last-child');
-  assert.ok(await page.$('.adp-sample:last-child[aria-pressed="true"] .adp-sample-thumb svg'));
-  assert.ok(await page.$('[data-testid="adapt-analyze-btn"]:enabled'));
-});
-
 test('remake keeps independent source drafts through navigation, failure and successful analysis', async context => {
   const studio = await openStudio(context);
   if (!studio) return;
@@ -98,8 +65,6 @@ test('remake keeps independent source drafts through navigation, failure and suc
   const body = 'A lighthouse keeper finds a letter from tomorrow.';
   await page.goto(url + '/remake?lang=zh');
   await page.locator(link).fill('share https://example.org/movie');
-  await tab('内置样片');
-  await page.locator('.adp-sample:last-child').click();
   await tab('短篇故事');
   await page.locator(title).fill('Title');
   await page.locator(story).fill(body);
@@ -127,13 +92,6 @@ test('remake keeps independent source drafts through navigation, failure and suc
   await page.waitForSelector(story);
   assert.equal(await value(title), '');
   assert.equal(await value(story), '');
-  await tab('内置样片');
-  await page.waitForSelector('.adp-sample:last-child[aria-pressed="true"]');
-  await page.reload();
-  await page.waitForSelector('.adp-sample:last-child[aria-pressed="true"]');
-  await page.click('[data-testid="adapt-clear-draft"]');
-  await page.locator('[data-testid="adapt-clear-dialog-confirm"]').click();
-  await page.waitForSelector('.adp-sample:first-child[aria-pressed="true"]');
   await tab('视频链接');
   assert.equal(await value(link), 'share https://example.org/movie');
 });
@@ -206,4 +164,61 @@ test('examples protect user drafts and restore paired story fields', async conte
   await page.reload();
   await page.waitForSelector(title);
   assert.equal(await value(body), 'Original story');
+});
+
+test('remake has three sources and previews a paste without any installer or paid analysis', async t => {
+  const studio = await openStudio(t);
+  if (!studio) return;
+  const { page, url } = studio;
+  page.setDefaultTimeout(7000);
+  const input = '[data-testid="adapt-link-input"]';
+  const button = '[data-testid="adapt-analyze-btn"]';
+  const actions: string[] = [];
+  let samples = 0;
+  let charged = '';
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    const route = req.url().split('/api/remake/')[1];
+    const reply = (data: object, status = 200) => req.respond({
+      status, body: JSON.stringify(data), contentType: 'application/json',
+    });
+    if (route === 'samples') samples++;
+    if (route === 'adapt/link-tool') actions.push('unexpected-setup');
+    if (route === 'adapt/link-preview') {
+      actions.push('preview');
+      if (req.postData()?.includes('blocked')) return void reply({ code: 'VIDEO_RESTRICTED' }, 422);
+      return void reply({ id: 'test-receipt', title: 'First episode', durationSec: 196.952 });
+    }
+    if (route === 'adapt/analyze') {
+      actions.push('analyze');
+      charged = req.postData() ?? '';
+      return void reply({ code: 'PREVIEW_EXPIRED', error: 'expired' }, 422);
+    }
+    if (req.url().startsWith(url + '/') || req.url().startsWith('data:')) return void req.continue();
+    void req.abort();
+  });
+  await page.goto(url + '/remake?lang=zh');
+  await page.waitForSelector(input);
+  assert.deepEqual(await page.$$eval('.adp-composer [role="tab"]', tabs =>
+    tabs.map(tab => tab.textContent?.trim())), ['视频链接', '本地视频', '短篇故事']);
+  assert.equal(await page.$eval('.adp-composer [role="tab"][aria-selected="true"]', tab => tab.textContent?.trim()), '视频链接');
+  assert.equal(await page.$eval('.adp-hub-sub', el => el.textContent?.trim()), '粘贴一条爆款短剧链接，AI 帮你拆解剧情、重构角色，创作属于你的短剧。');
+  await page.$eval(input, el => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    setter.call(el, 'share https://b23.tv/watch');
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+  });
+  await page.waitForSelector('[data-testid="adapt-link-preview"]');
+  assert.match(await page.$eval('[data-testid="adapt-link-preview"]', el => el.textContent), /First episode.*03:17/);
+  assert.deepEqual(actions, ['preview']);
+  await page.click(button);
+  await page.waitForFunction(() => document.body.innerText.includes('视频预览已过期'));
+  assert.equal(JSON.parse(charged).previewId, 'test-receipt');
+  assert.equal(JSON.parse(charged).videoUrl, 'https://b23.tv/watch');
+  await page.locator(input).fill('https://example.org/blocked.mp4');
+  await page.click(button);
+  await page.waitForFunction(() => document.body.innerText.includes('平台限制访问'));
+  assert.deepEqual(actions, ['preview', 'analyze', 'preview']);
+  assert.equal(samples, 0);
+  assert.equal(await page.$('#adp-samples-title'), null);
 });

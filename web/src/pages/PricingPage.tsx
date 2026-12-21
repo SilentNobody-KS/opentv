@@ -1,3 +1,6 @@
+import { usePricingSurface } from '../store/usePricingSurface';
+import { usePricingImpression } from '../tracking/usePricingImpression';
+import { MembershipView } from '../components/billing/MembershipView';
 import { apiFetch } from '../api/transport';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -10,7 +13,7 @@ import RiInformationLine from 'open-design-ui/icons/information-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { type CheckoutIssue, amounts as defaultAmounts, preview, usd, useBilling, useOffers, usePricingCms } from '../components/billing/Billing';
 import { localizedSpec, estimateUnit } from '../i18n/pricing';
-import { rates } from '../components/billing/rates';
+import { rates, seedance26 } from '../components/billing/rates';
 import { repeatTiers as defaultRepeatTiers } from '../components/billing/bonus';
 import { trackUiClick } from '../tracking/tracert';
 import { pricingAmount, pricingContext } from '../tracking/pricing';
@@ -116,9 +119,13 @@ export default function PricingPage() {
   const customBonus = valid ? bonusFor(amount) : undefined;
   const context = pricingContext(signedIn, stale ? undefined : wallet);
   const blockedReason = forbidden ? 'no_permission' : stale ? 'unavailable' : null;
-  useElementViewed(!preview && signedIn && !!blockedReason, blockedReason, 'pricing', 'recharge_blocked', {
-    ...context, reason: blockedReason,
-  });
+  const walletVisible = usePricingSurface() === 'wallet' && !preview;
+  const walletHeading = useRef<HTMLDivElement>(null);
+  usePricingImpression(walletHeading, 'wallet', walletVisible ? workspaceId ?? 'guest' : undefined, { signed_in: signedIn });
+  usePricingImpression(accountNotice, 'recharge_blocked',
+    walletVisible && signedIn && blockedReason && failure?.source !== 'login'
+      ? JSON.stringify([workspaceId, blockedReason]) : undefined,
+    { ...context, reason: blockedReason });
   const dirty = useRef(false);
   function commitCustomAmount() {
     if (preview || !dirty.current) return;
@@ -145,40 +152,43 @@ export default function PricingPage() {
   const extraClips = rates
     .filter(m => m.unit === 'clip' && !baseRates.some(rate => rate.slug === m.slug))
     .map(m => ({ ...m, featured: false }));
+  const formatMicros = (value: number) => '$' + (value / 1e6).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
   const models = [...baseRates, ...extraClips].map(model => {
     const baseSetting = model.settings[0];
     const cmsMicros = model.unit === 'image' ? cmsConfig.modelMicrosBySlug[model.slug] : undefined;
     const label = baseSetting.label;
     const micros = typeof cmsMicros === 'number' && cmsMicros > 0 ? cmsMicros : baseSetting.micros;
-    const cost = micros ? '$' + (micros / 1e6).toLocaleString(locale, {minimumFractionDigits: 2, maximumFractionDigits: 6}) : t.tokens;
+    const cost = micros ? formatMicros(micros) : t.tokens;
     const output = (total: number) => micros
       ? Math.floor(Math.round(total * 100) * 10000 / micros).toLocaleString(locale)
       : t.request;
     const spec = localizedSpec(label, locale);
     const price = model.unit === 'request' ? cost : cost + ' / ' + (model.unit === 'clip' ? t.clip : t.image);
-    return { ...model, label: spec, micros, cost, output, hint: spec + ' · ' + price };
+    const seconds = 'durationSeconds' in baseSetting ? baseSetting.durationSeconds : undefined;
+    const perSecond = typeof seconds === 'number' && seconds > 0 && micros ? ' · ' + formatMicros(micros / seconds) + ' / ' + t.sec : '';
+    return { ...model, label: spec, micros, cost, output, hint: spec + perSecond + ' · ' + price };
   });
 
-  const cards = models.filter(m => m.featured);
-  const examples = cards.filter(m => m.slug === 'doubao-seedance-2-5-260628' || m.slug === 'nano-banana-3');
+  const cards = models.filter(m => m.featured && m.unit !== 'request');
+  const launchClip = cards.find(m => m.name === seedance26.name && m.unit === 'clip');
+  const sampleClip = launchClip ?? cards.find(m => m.slug === 'doubao-seedance-2-5-260628');
+  const examples = cards.filter(m => m === sampleClip || m.slug === 'magi-2' || m.slug === 'nano-banana-3');
   const groups = [
     ['all', t.all], ['video', t.video], ['image', t.picture],
-    ['audio', t.audio], ['3d', '3D'], ['llm', 'LLM'],
+    ['audio', t.audio], ['3d', '3D'],
   ];
   const units: Record<string, string> = {
     sec: t.sec, img: t.image, '1M vid': t.vid, '1K chars': t.chars,
     'audio min': t.minute, gen: t.generation, credit: 'ElevenLabs credit',
   };
-  const media = catalog.map(row => {
-    const model = models.find(m => m.slug === row.slug);
+  const media = catalog.filter(row => row.type !== 'llm').map(row => {
+    const model = row.type === 'video' && row.name === launchClip?.name ? launchClip : models.find(m => m.slug === row.slug);
     const name = model?.name ?? row.name;
     // The per-clip estimate uses the same setting as the cards. A raw token or
     // per-second rate cannot be relabelled as a clip if the setting is missing.
     const clip = row.type === 'video' && model?.unit === 'clip' && model.micros ? model : undefined;
     const cost = row.type === 'video'
       ? (clip ? clip.cost + ' / ' + t.clip : '—')
-      : row.type === 'llm'
-      ? `${t.input} ${row.input} · ${t.output} ${row.output} / ${t.million}`
       : row.price.replace(/\s*\/\s*(.+)$/, (_, unit) => ' / ' + (units[unit] ?? unit));
     const label = model && model.unit !== 'request'
       ? model.hint
@@ -191,9 +201,29 @@ export default function PricingPage() {
   const order = (unit: string) => groups.findIndex(([key]) => key === unit);
   media.sort((a, b) => order(a.unit) - order(b.unit) || rank(a.name) - rank(b.name) ||
     a.provider.localeCompare(b.provider) || b.name.split(' ')[0].localeCompare(a.name.split(' ')[0]));
+  // The price reference may arrive before the model directory refreshes.
+  if (launchClip?.micros && !media.some(row => row.slug === launchClip.slug || row.name === launchClip.name)) {
+    media.unshift({ name: launchClip.name, slug: launchClip.slug, unit: 'video', provider: 'ByteDance',
+      icon: `/model-icons/${launchClip.icon}.svg`, cost: launchClip.cost + ' / ' + t.clip, label: launchClip.hint });
+  }
+  function salesContact(source: 'membership' | 'topup') {
+    const membership = source === 'membership';
+    const large = !membership && valid && amount >= largeAmountThresholdUsd;
+    return <div className="tv-sales" data-large={large}>
+      {membership ? t.higherUsage : t.sales}
+      <a onClick={() => {
+        if (!preview) trackUiClick('pricing', 'contact_sales', membership
+          ? { signed_in: signedIn, placement: 'membership' }
+          : { ...context, large_amount: large });
+      }} target="_blank" rel="noopener noreferrer" href={`mailto:${cmsConfig.salesContactEmail}?subject=OpenTV%20team%20purchase`}>
+        {membership ? t.contactUs : t.contact} ↗
+      </a>
+    </div>;
+  }
   return <section className="tv-pricing">
     <LazyStyle id="pricing" css={pricingCss} />
-    <div className="tv-title">
+    <MembershipView busy={busy} contact={salesContact('membership')}>
+    <div className="tv-title" ref={walletHeading}>
       <div className="tv-title-heading">
         <h1>{t.title}</h1>
         <Button type="button" variant="plain" className="tv-info tv-expiry" aria-label={t.expiry} data-icon-tooltip={t.expiry}>
@@ -298,14 +328,7 @@ export default function PricingPage() {
         {pending === 'custom' ? opening : valid ? topUpLabel(amount) : t.pay}</Button>
       {feedback('custom')}
     </form>
-    <div className="tv-sales" data-large={valid && amount >= largeAmountThresholdUsd}>
-      {t.sales}
-      <a onClick={() => {
-        if (!preview) trackUiClick('pricing', 'contact_sales', {
-          ...context, large_amount: valid && amount >= largeAmountThresholdUsd,
-        });
-      }} target="_blank" rel="noopener noreferrer" href={`mailto:${cmsConfig.salesContactEmail}?subject=OpenTV%20team%20purchase`}>{t.contact} ↗</a>
-    </div>
+    {salesContact('topup')}
     <h2>{t.rates}</h2>
     <Tabs variant="pill" size="sm" className="tv-categories otv-od-tabs-scroll"
       value={category} onValueChange={value => {
@@ -337,5 +360,6 @@ export default function PricingPage() {
         </tr>)}</tbody>
       </table>
     </div>
+    </MembershipView>
   </section>;
 }

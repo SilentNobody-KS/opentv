@@ -3,11 +3,17 @@ import { en as enBase } from './en.ts';
 import { zh as zhBase } from './zh.ts';
 import { enCanvasDraft, zhCanvasDraft } from './canvas-draft.ts';
 import { openskydiveJa, voiceCompanionKo, voiceCompanionJa, openskydiveKo } from './openskydive.ts';
+import {
+  enSeedanceBanner,
+  jaSeedanceBanner,
+  koSeedanceBanner,
+  zhSeedanceBanner,
+} from './seedance-banner.ts';
 import type { Locale } from './locale.ts';
 export type { Locale } from './locale.ts';
 
-const en = { ...enBase, canvasDraft: enCanvasDraft };
-const zh = { ...zhBase, canvasDraft: zhCanvasDraft };
+const en = { ...enBase, canvasDraft: enCanvasDraft, seedanceBanner: enSeedanceBanner };
+const zh = { ...zhBase, canvasDraft: zhCanvasDraft, seedanceBanner: zhSeedanceBanner };
 export type TranslationDict = typeof zh;
 
 const jaNavigation = {
@@ -29,10 +35,12 @@ const koNavigation = {
 
 export const navigationOverrides = { 'ja-JP': jaNavigation, 'ko-KR': koNavigation };
 const ja = { ...en,
+  plugins: { ...en.plugins, repair: '修復', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
   desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
   openskydive: openskydiveJa,
   voiceCompanion: voiceCompanionJa,
   stageActors: jaStageActors,
+  seedanceBanner: jaSeedanceBanner,
   review: { captions: '字幕', version: 'バージョン', download: 'ダウンロード' },
   agentStatus: {
     step: '毎回確認', auto: '自動承認', change: '承認方法を変更',
@@ -43,10 +51,12 @@ const ja = { ...en,
   ...jaNavigation,
 } };
 const ko = { ...en,
+  plugins: { ...en.plugins, repair: '복구', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
   desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
   openskydive: openskydiveKo,
   voiceCompanion: voiceCompanionKo,
   stageActors: koStageActors,
+  seedanceBanner: koSeedanceBanner,
   review: { captions: '자막', version: '버전', download: '다운로드' },
   agentStatus: {
     step: '단계별 확인', auto: '자동 승인', change: '승인 방식 변경',

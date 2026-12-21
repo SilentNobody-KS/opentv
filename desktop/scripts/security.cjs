@@ -125,4 +125,16 @@ async function harden(binary, platform, run = execFileSync) {
 }
 
 module.exports = { harden, verify, checkIntegrity, checkWindowsWer };
-if (require.main === module) verify(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });
+// The candidate job runs this CLI after signing. The before-sign hook calls
+// verify() directly and must not require a Developer ID.
+async function verifyInstalled(binary) {
+  await verify(binary);
+  if (process.platform !== 'darwin' || !process.env.APPLE_TEAM_ID) return;
+  const team = process.env.APPLE_TEAM_ID;
+  assert.match(team, /^[A-Z0-9]{10}$/);
+  const { verifyMacResolver } = await import('./mac-resolver.mjs');
+  const requirement = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' +
+    ' and certificate leaf[subject.OU] = "' + team + '"';
+  await verifyMacResolver(join(binary, 'Contents/Resources/app-server/resolver'), requirement);
+}
+if (require.main === module) verifyInstalled(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });

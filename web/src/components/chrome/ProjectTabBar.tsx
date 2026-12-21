@@ -1,3 +1,4 @@
+import { usePricingSurface } from '../../store/usePricingSurface';
 import { BRAND } from '@shared/brand';
 import { visibleInterval } from '@/utils/visibleInterval';
 import { API_ENV } from '@shared/api-environment';
@@ -32,6 +33,8 @@ import { canOpenPricingPage } from '../billing/Billing';
 import { CommunityChat } from '../common/CommunityChat';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { GlobalAccountMenu } from './GlobalAccountMenu';
+import { HomeCampaignBanner, HomeCampaignDialog } from './HomeCampaignDialog';
+import { useHomePlacements } from './useHomePlacements';
 import { useProjectActions } from './ProjectActions';
 
 const compactStars = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -103,11 +106,13 @@ export function ProjectTabBar() {
   const navigate = useNavigate();
 
   const notices = useAppStore(s => s.runtimeConfig.notices);
-  const showAnnouncement = useAppStore(s =>
-    !s.announcementDismissed && s.runtimeConfig.featureFlags.pricingPageEnabled && !notices.length);
-  const hasBanner = showAnnouncement || notices.length > 0;
-  const dismissAnnouncement = useAppStore((s) => s.dismissAnnouncement);
+  const surface = usePricingSurface();
   const homeTab = pathToHomeTab(location.pathname);
+  const viewingMembership = homeTab === 'pricing' && surface !== 'wallet';
+  const pricingEnabled = useAppStore(s => s.runtimeConfig.featureFlags.pricingPageEnabled);
+  const promotionEnabled = pricingEnabled && !viewingMembership && !notices.length;
+  const announcementDismissed = useAppStore(s => s.announcementDismissed);
+  const dismissAnnouncement = useAppStore((s) => s.dismissAnnouncement);
   const isHome = homeTab === 'home';
 
   const { projects, navigateToProject, busy, handleQuickNew } = useProjectActions();
@@ -122,14 +127,18 @@ export function ProjectTabBar() {
   const standalone = useAppStore(s => s.standalone);
   const hasPricingPage = pricing && !inPortal && canOpenPricingPage(standalone);
 
+  const busyWithModal = useAppStore(s => Boolean(s.modal));
+  const campaign = useHomePlacements(isHome && promotionEnabled && hasPricingPage, locale, !busyWithModal);
+  const showAnnouncement = promotionEnabled && (Boolean(campaign.banner) || !announcementDismissed);
+  const hasBanner = showAnnouncement || notices.length > 0;
   const parsedWorkspace = parseWorkspacePath(location.pathname);
   const windowInsets = useWindowInsets();
   useElementViewed(
     showAnnouncement,
-    showAnnouncement ? 'home_banner:promo' : null,
+    showAnnouncement ? campaign.banner?.id ?? 'home_banner:promo' : null,
     'home_banner',
     'promo_banner',
-    { hook_id: 'home_banner_pricing' },
+    { hook_id: 'home_banner_pricing', ...campaign.banner?.tracking },
   );
 
   const handleCloseTab = async (pid: string) => {
@@ -329,7 +338,17 @@ export function ProjectTabBar() {
           </div>
         </aside>
       )}
-      {showAnnouncement && (
+      {campaign.modal && (
+        <HomeCampaignDialog locale={locale} item={campaign.modal} onClose={campaign.close}
+          onPricing={() => openPricingPage('home_campaign_pricing', false, campaign.modal?.tracking)} />
+      )}
+      {campaign.banner ? (
+        <aside className="otv-announcement" data-campaign={campaign.banner.id} aria-label={campaign.banner.label}
+          ref={observeNoticeHeight} style={windowInsets}>
+          <HomeCampaignBanner locale={locale} item={campaign.banner} onClose={campaign.dismiss}
+            onPricing={() => openPricingPage('home_banner_pricing', false, campaign.banner?.tracking)} />
+        </aside>
+      ) : showAnnouncement && (
         <aside className="otv-announcement" style={windowInsets}>
           <div className="otv-announcement-content">
             <span className="otv-announcement-copy">{t.home.announcement}</span>

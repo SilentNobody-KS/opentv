@@ -10,6 +10,7 @@ import { completeRelease, moveLatest, promotionTarget, repo, rollbackTag, update
 import { releaseTarget } from './tag.ts';
 import { inspectRelease, versionOf, type Manifest } from './manifest.ts';
 import { checkPromotion, pendingPromotion } from './prepare-draft.ts';
+import { checkPublishedAssets, installerOnlyRelease } from './published-assets.ts';
 import { updatePointers } from './pointers.ts';
 import { downloadPublic, latestKey, publish, r2Store } from './r2.ts';
 
@@ -21,7 +22,7 @@ const snapshot = join(dir, 'github.json');
 const card = join(dir, 'card.json');
 const dryRun = env.DRY_RUN !== 'false';
 const requested = rollout(env.STAGING_PERCENTAGE, env.MAC_PERCENTAGE, env.WINDOWS_PERCENTAGE);
-// Steps after prepare reuse its start rollout, e.g. 10% for a new stable release.
+// Steps after prepare reuse its start rollout, including any active staged rollout.
 let percentage = requested ?? loadStartRollout(dir);
 let staged = partial(percentage);
 if (env.MIN_VERSION && staged) throw new Error('Set min_version only at full rollout');
@@ -105,6 +106,8 @@ switch (process.argv[2]) {
         // A same-version withdrawal can also finish an interrupted publication.
         if (promoting || (sameVersion && pendingPromotion(candidate, target.id, repo))) {
           checkPromotion(candidate, target.id, repo);
+        } else {
+          checkPublishedAssets(candidate, target);
         }
       },
     }, dryRun ? undefined : r2Store(env.BUCKET!, env.ENDPOINT!));
@@ -146,7 +149,7 @@ switch (process.argv[2]) {
     staged = partial(percentage);
     if (defaulted) {
       summary(live == null
-        ? `Starting the stable rollout at ${stableStartPercentage}%. Pass staging_percentage=100 for a full rollout.`
+        ? `Planned stable rollout: ${stableStartPercentage}%. Upload will verify the rollout against R2.`
         : `Keeping the live rollout of ${tag} (${JSON.stringify(percentage ?? 100)}). Pass a percentage to change it.`);
     }
     if (latestRelease) {
@@ -159,7 +162,7 @@ switch (process.argv[2]) {
           if (!defaulted) throw error;
           throw new Error(`Cannot stage ${tag} without an explicit percentage. If GitHub already serves it as Latest ` +
             '(for example "Set as the latest release" was left checked), mark the previous stable release as Latest with ' +
-            '`gh release edit <previous-tag> --latest` and re-run release-sync.yml with this tag to start at 10%, ' +
+            '`gh release edit <previous-tag> --latest` and re-run release-sync.yml to resume the live rollout, ' +
             'or re-run with staging_percentage=100 for a full rollout.', { cause: error });
         }
       }
@@ -168,7 +171,7 @@ switch (process.argv[2]) {
       showVersionedCopies(manifest);
       summary('Skipping channel pointers because GitHub has a newer release.');
     }
-    summary('Keep every GitHub asset for existing clients.');
+    if (installerOnlyRelease(manifest)) summary('After R2 verification GitHub will retain the three installers.');
     if (dryRun) summary('Dry run — GitHub changes, R2 writes and Feishu delivery skipped.');
     break;
   }
@@ -186,7 +189,7 @@ switch (process.argv[2]) {
     const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
     const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
     const { status, pointersUpdated } = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true',
-      percentage, env.MIN_VERSION, promoting => checkPromotion(manifest, release.id, repo, undefined, promoting),
+      requested, env.MIN_VERSION, promoting => checkPromotion(manifest, release.id, repo, undefined, promoting),
       () => pendingPromotion(manifest, release.id, repo));
     recordSyncAction(dir);
     summary(`R2 synchronized. ${status}.`);
@@ -195,11 +198,13 @@ switch (process.argv[2]) {
     break;
   }
   case 'notes': {
-    if (dryRun || env.SYNCED !== 'true' || env.POINTERS_ONLY === 'true') {
-      throw new Error('GitHub notes require a successful full sync');
+    if (dryRun || env.SYNCED !== 'true' || env.VERIFIED !== 'success' || env.ROLLBACK_TO) {
+      throw new Error('GitHub notes require a verified R2 sync');
     }
-    updateNotes(JSON.parse(readFileSync(snapshot, 'utf8')), JSON.parse(readFileSync(latest, 'utf8')));
-    summary('GitHub installer checksums and assets are up to date.');
+    const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
+    if (env.POINTERS_ONLY === 'true' && !installerOnlyRelease(manifest)) break;
+    updateNotes(JSON.parse(readFileSync(snapshot, 'utf8')), manifest);
+    summary('GitHub installer checksums are up to date.');
     break;
   }
   case 'card': {

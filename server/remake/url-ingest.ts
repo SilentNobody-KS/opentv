@@ -1,3 +1,5 @@
+import { requiresPlatformResolver } from '../../shared/remake-link.ts';
+import { resolver } from './resolver.ts';
 import { runCommand } from '../child-processes.ts';
 import { lookup } from 'node:dns/promises';
 import { createWriteStream } from 'node:fs';
@@ -7,10 +9,41 @@ import https from 'node:https';
 import { BlockList, connect, isIP, type Socket } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { findExecutable, pathCandidates } from '../executables.ts';
+import { Transform } from 'node:stream';
 import { resolveMediaBinaries } from '../media/ffmpeg.ts';
 
 const DOWNLOAD_IDLE_MS = 120_000;
+const DOWNLOAD_TOTAL_MS = 10 * 60_000;
+const MAX_UPSTREAM_BYTES = 600 * 1024 * 1024;
+
+// All HTTP responses and CONNECT tunnels in a single download share one counter.
+// Count encrypted tunnel bytes too, including retries and separate DASH streams.
+export function upstreamBudget(controller: AbortController, progress: () => void, limit = MAX_UPSTREAM_BYTES) {
+  let remaining = limit;
+  return () => new Transform({
+    transform(chunk, _encoding, done) {
+      if (chunk.length > remaining) {
+        controller.abort(new RemakeError(413, 'MEDIA_TOO_LARGE', 'Video transfer limit exceeded.'));
+        done();
+        return;
+      }
+      remaining -= chunk.length;
+      progress();
+      done(null, chunk);
+    },
+  });
+}
+
+export function resolverEnvironment(env: NodeJS.ProcessEnv, dir: string) {
+  const child: NodeJS.ProcessEnv = { HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir };
+  for (const key of ['SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
+    if (env[key]) child[key] = env[key];
+  }
+  // Executables are passed as absolute paths. Never search the application's PATH.
+  child.PATH = process.platform === 'win32' ? path.join(env.SystemRoot || 'C:\\Windows', 'System32') : '/usr/bin:/bin';
+  return child;
+}
+
 export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.mkv']);
 
@@ -67,9 +100,8 @@ export async function resolvePublicUrl(raw: string, resolve = lookup) {
   return { url, address: addresses[0].address };
 }
 
-export async function findYtDlp() {
-  return findExecutable([...pathCandidates(['yt-dlp', 'yt-dlp.exe']),
-    '/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp']);
+export async function videoLinkCapabilities() {
+  return { ytDlpAvailable: !!(await resolver.find()), ytDlpAutoSetup: resolver.autoSetup };
 }
 
 // Pin each connection to a checked address. Keep the URL hostname for Host, TLS and SNI.
@@ -85,15 +117,20 @@ function requestMedia(url: URL, address: string, signal: AbortSignal) {
 
 // yt-dlp follows redirects and obtains additional URLs from the page. Check every
 // tunnel and HTTP request at the point of connection, including CDN hosts.
-async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress: () => void) {
-  const binary = await findYtDlp();
+async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress: () => void, meter: () => Transform, onTitle?: (value: string) => void) {
+  signal.throwIfAborted();
+  const binary = await resolver.ensure().catch(() => {
+    throw new RemakeError(502, 'YT_DLP_REQUIRED', 'Could not prepare the video importer. Retry or upload a local file.');
+  });
+  signal.throwIfAborted();
+  progress();
   if (!binary) throw new RemakeError(422, 'YT_DLP_REQUIRED',
-    'Direct MP4 links work directly. For platform pages install yt-dlp or drag and drop a local file.');
+    'Could not prepare the platform resolver. Retry or use a direct link or local video.');
   const sockets = new Set<Socket>();
   const proxy = http.createServer(async (req, res) => {
     try {
       const target = await resolvePublicUrl(req.url || '');
-      if (target.url.protocol !== 'http:') throw unsafeUrl();
+      if (signal.aborted || res.destroyed || target.url.protocol !== 'http:') throw unsafeUrl();
       const headers = { ...req.headers, host: target.url.host };
       delete headers['proxy-authorization'];
       const upstream = http.request({
@@ -101,8 +138,8 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
         path: target.url.pathname + target.url.search, agent: false,
       }, response => {
         res.writeHead(response.statusCode ?? 502, response.headers);
-        response.on('data', progress);
-        response.pipe(res);
+        response.on('error', () => res.destroy());
+        response.pipe(meter()).pipe(res);
       });
       upstream.on('error', () => res.destroy());
       res.on('close', () => upstream.destroy());
@@ -117,12 +154,12 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
   proxy.on('connect', async (req, socket, head) => {
     try {
       const { url: target, address } = await resolvePublicUrl('https://' + req.url);
-      if (socket.destroyed) throw unsafeUrl();
+      if (socket.destroyed || signal.aborted) throw unsafeUrl();
       const upstream = connect(Number(target.port || 443), address, () => {
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) upstream.write(head);
-        upstream.on('data', progress);
-        socket.pipe(upstream).pipe(socket);
+        socket.pipe(upstream);
+        upstream.pipe(meter()).pipe(socket);
       });
       upstream.on('error', () => socket.destroy());
       socket.on('close', () => upstream.destroy());
@@ -131,43 +168,69 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
   await new Promise<void>((resolve, reject) => {
     proxy.once('error', reject).listen(0, '127.0.0.1', resolve);
   });
+  const disconnect = () => { for (const socket of sockets) socket.destroy(); };
+  signal.addEventListener('abort', disconnect, { once: true });
   try {
+    signal.throwIfAborted();
     const addr = proxy.address();
     if (!addr || typeof addr === 'string') throw unsafeUrl();
     const { ffmpeg } = await resolveMediaBinaries();
-    await runCommand(binary, [
+    const { stdout } = await runCommand(binary, [
       ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
+      ...(onTitle ? ['--print', 'after_move:%(title)j', '--no-simulate'] : []),
       '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-progress',
       '--proxy', 'http://127.0.0.1:' + addr.port, '--downloader', 'native',
+      '--match-filters', '!is_live & !is_upcoming & live_status!=?is_upcoming & duration<=?14400',
+      '--no-cache-dir',
       '--socket-timeout', String(DOWNLOAD_IDLE_MS / 1000), '--max-filesize', '500M', '-f',
-      'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+      // The bundled FFmpeg has no software AV1 decoder. Prefer a decodable MP4 at the same size.
+      '(bestvideo[height<=1080][ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4][vcodec^=avc]/' +
+        'bestvideo[height<=1080][ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best[ext=mp4]/best)' +
+        '[protocol~="^(https?|m3u8_native|http_dash_segments)$"]',
       '--merge-output-format', 'mp4', '-o', 'source.%(ext)s', '--', url.href,
     ], { cwd: dir, signal, killSignal: 'SIGKILL',
-      env: { ...process.env, NO_PROXY: '', no_proxy: '' } });
+      env: resolverEnvironment(process.env, dir) });
+    signal.throwIfAborted();
+    if (onTitle) {
+      try {
+        const title: unknown = JSON.parse(stdout.trim());
+        if (typeof title === 'string' && title.trim()) onTitle(title.trim().slice(0, 240));
+      } catch { /* fail-open: Use the page name if this version omits the optional title. */ }
+    }
     const file = (await readdir(dir)).find(name =>
-      path.parse(name).name === 'source' && VIDEO_EXTENSIONS.has(path.extname(name)));
+      path.parse(name).name === 'source' && VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase()));
     if (!file) throw new Error('Missing download');
     const result = path.join(dir, file);
     checkSize((await stat(result)).size);
     return result;
   } finally {
+    signal.removeEventListener('abort', disconnect);
     proxy.close();
-    for (const socket of sockets) socket.destroy();
+    disconnect();
   }
 }
 
-export async function downloadVideo(raw: string, dir: string): Promise<string> {
-  const controller = new AbortController();
-  const { signal } = controller;
+export function downloadTimers(controller: AbortController) {
+  const deadline = setTimeout(() => controller.abort(), DOWNLOAD_TOTAL_MS);
   const idle = setTimeout(() => controller.abort(), DOWNLOAD_IDLE_MS);
   const progress = () => { idle.refresh(); };
+  return { progress, dispose() { clearTimeout(deadline); clearTimeout(idle); } };
+}
+
+export async function downloadVideo(raw: string, dir: string, options?: {
+  signal?: AbortSignal; onTitle?: (value: string) => void;
+}): Promise<string> {
+  const controller = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const { progress, dispose } = downloadTimers(controller);
+  const meter = upstreamBudget(controller, progress);
   try {
     for (let redirects = 0; redirects <= 5; redirects++) {
       const { url, address } = await resolvePublicUrl(raw);
+      signal.throwIfAborted();
       const ext = path.extname(url.pathname).toLowerCase();
-      if (!VIDEO_EXTENSIONS.has(ext) &&
-          /(^|\.)(youtube\.com|youtu\.be|bilibili\.com|b23\.tv|douyin\.com|tiktok\.com|xiaohongshu\.com|xhslink\.com)$/i.test(url.hostname)) {
-        return await downloadPage(url, dir, signal, progress);
+      if (requiresPlatformResolver(url)) {
+        return await downloadPage(url, dir, signal, progress, meter, options?.onTitle);
       }
       const response = await requestMedia(url, address, signal);
       try {
@@ -176,11 +239,13 @@ export async function downloadVideo(raw: string, dir: string): Promise<string> {
           raw = new URL(response.headers.location, url).href;
           continue;
         }
+        if ([401, 403, 451].includes(status)) throw new RemakeError(422, 'VIDEO_RESTRICTED', 'Access denied.');
+        if ([404, 410].includes(status)) throw new RemakeError(422, 'VIDEO_GONE', 'Video unavailable.');
         if (status < 200 || status >= 300) throw new Error('HTTP download failed');
         const mime = response.headers['content-type']?.split(';')[0].toLowerCase() || '';
         if (!VIDEO_EXTENSIONS.has(ext) && !mime.startsWith('video/')) {
           response.destroy();
-          return await downloadPage(url, dir, signal, progress);
+          return await downloadPage(url, dir, signal, progress, meter, options?.onTitle);
         }
         checkSize(Number(response.headers['content-length']));
         const suffix = VIDEO_EXTENSIONS.has(ext) ? ext :
@@ -199,10 +264,16 @@ export async function downloadVideo(raw: string, dir: string): Promise<string> {
     }
     throw unsafeUrl();
   } catch (error) {
+    if (signal.reason instanceof RemakeError) throw signal.reason;
     if (error instanceof RemakeError) throw error;
     if (signal.aborted) throw new RemakeError(504, 'DOWNLOAD_TIMEOUT', 'The video download timed out.');
+    const reason = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
+    if (/login required|log in|sign in|cookies|private video|HTTP Error 403|authentication/i.test(reason)) {
+      throw new RemakeError(422, 'VIDEO_RESTRICTED', 'Video requires access.');
+    }
+    if (/unsupported url/i.test(reason)) throw new RemakeError(422, 'VIDEO_UNSUPPORTED', 'Unsupported link.');
     throw new RemakeError(422, 'DOWNLOAD_FAILED', 'Could not download the video. Try a direct MP4 URL or local upload.');
   } finally {
-    clearTimeout(idle);
+    dispose();
   }
 }

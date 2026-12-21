@@ -66,11 +66,24 @@ public static class FixtureWindow {
     }
 }
 '@
+[System.Windows.Forms.Application]::EnableVisualStyles()
 $owner = [System.Windows.Forms.Form]::new()
 try {
   [Console]::WriteLine('fixture-ready')
   $owner.Show()
-  [FixtureWindow]::Show($owner.Handle, $Message, $Caption)
+  if ($Caption -eq 'TaskDialog') {
+    # Exercise the same common-controls TaskDialog that Electron displays.
+    $page = [System.Windows.Forms.TaskDialogPage]::new()
+    $page.Heading = $Message
+    $page.Text = 'Offline update check'
+    $ok = [System.Windows.Forms.TaskDialogButton]::OK
+    $page.Buttons.Add($ok)
+    [Console]::WriteLine([Environment]::ProcessPath)
+    $choice = [System.Windows.Forms.TaskDialog]::ShowDialog($owner, $page)
+    if ($choice -ne $ok) { throw 'Expected the standard TaskDialog OK button' }
+  } else {
+    [FixtureWindow]::Show($owner.Handle, $Message, $Caption)
+  }
 } finally {
   $owner.Dispose()
 }

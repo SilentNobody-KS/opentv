@@ -13,11 +13,15 @@ export async function loadUpdater(platform: NodeJS.Platform, env: NodeJS.Process
     const { verifyUpdatePublisher } = await import('./updatePublisher.ts');
     verifyUpdatePublisher(await readFile(path.join(process.resourcesPath!, 'app-update.yml'), 'utf8'));
   }
+  configureFeed(autoUpdater, channel);
+  return autoUpdater;
+}
+
+export function configureFeed(autoUpdater: import('electron-updater').AppUpdater, channel: UpdateChannel) {
   autoUpdater.netSession.webRequest.onBeforeRequest(({ url }, done) => {
     done({ cancel: !trustedUpdateUrl(url, channel) });
   });
   autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl(channel), channel: 'latest', useMultipleRangeRequest: false });
-  return autoUpdater;
 }
 
 // electron-updater 6.8 exposes no mode in downloadPromise. Observe the

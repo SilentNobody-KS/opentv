@@ -1,6 +1,6 @@
 {
   "app-server/LICENSE": 10732,
-  "app-server/NOTICE": 4441,
+  "app-server/NOTICE": 4585,
   "app-server/THIRD_PARTY_LICENSES": 943869,
   "app-server/chunks": 14168940,
   "app-server/cli": 86329,
@@ -12,6 +12,7 @@
   "app-server/mcp": 4728,
   "app-server/media": 73125231,
   "app-server/node_modules": 2031479,
+  "app-server/resolver": 41756944,
   "app-server/scripts": 31049,
   "app-server/server": 1124638,
   "app-server/skills": 1014801,

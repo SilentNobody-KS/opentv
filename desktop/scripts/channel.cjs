@@ -11,6 +11,8 @@ module.exports = ({ platform = process.platform, env = process.env } = {}) => {
     // reads the PE ProductName (not app.name) to create or replace <name>.lnk.
     // win.executableName separately pins OpenTV.exe for both channels.
     productName: platform === 'win32' ? name : internal.macBundleBaseName,
+    // NSIS uses appInfo.description for both shortcut comments.
+    ...(platform === 'win32' && { extraMetadata: { description: name } }),
     copyright: brand.copyright,
     artifactName: artifact + '.${ext}',
     mac: {

@@ -50,8 +50,10 @@ export const DESKTOP_UPDATE_PROMPT = { tier: 'utility' } as const;
  */
 export const UI_VIEW_REGISTRY = {
   desktop_update: { prompt: DESKTOP_UPDATE_PROMPT },
+  home_campaign: { modal: { tier: 'core' } },
   home_banner: {
     promo_banner: { tier: 'core' },
+    seedance_banner: { tier: 'core' },
   },
   home_composer: {
     agent_picker: { tier: 'core' },
@@ -61,6 +63,9 @@ export const UI_VIEW_REGISTRY = {
     modal: { tier: 'core' },
   },
   pricing: {
+    membership: { tier: 'core' },
+    membership_campaign: { tier: 'core' },
+    wallet: { tier: 'core' },
     model_info: { tier: 'core' },
     recharge_blocked: { tier: 'core' },
   },
@@ -144,9 +149,15 @@ export const UI_CLICK_REGISTRY = {
     open_feedback: { tier: 'core', navTarget: 'settings' },
     open_help: { tier: 'utility', navTarget: 'modal' },
   },
+  home_campaign: {
+    open_pricing: { tier: 'core', navTarget: 'pricing' },
+    dismiss: { tier: 'utility', navTarget: 'none' },
+  },
   home_banner: {
     open_pricing: { tier: 'core', navTarget: 'modal' },
     dismiss: { tier: 'utility', navTarget: 'none' },
+    launch_seedance_banner: { tier: 'core', navTarget: 'canvas' },
+    toggle_seedance_preview: { tier: 'utility', navTarget: 'none' },
   },
   project_tab_bar: {
     back_home: { tier: 'navigation', navTarget: 'home' },
@@ -310,6 +321,7 @@ export const UI_CLICK_REGISTRY = {
     canvas_sync: { tier: 'core', navTarget: 'canvas' },
     run_simulation: { tier: 'core', navTarget: 'none' },
     export_story: { tier: 'core', navTarget: 'none' },
+    share_story: { tier: 'core', navTarget: 'none' },
   },
   workspace_chrome: {
     switch_view_mode: { tier: 'navigation' },
@@ -364,6 +376,10 @@ export const UI_CLICK_REGISTRY = {
     dismiss: { tier: 'core', navTarget: 'none' },
   },
   pricing: {
+    switch_tab: { tier: 'navigation', navTarget: 'none' },
+    switch_period: { tier: 'navigation', navTarget: 'none' },
+    subscribe: { tier: 'core', navTarget: 'external' },
+    manage_subscription: { tier: 'core', navTarget: 'external' },
     top_up: { tier: 'core', navTarget: 'external' },
     custom_amount: { tier: 'core', navTarget: 'none' },
     contact_sales: { tier: 'core', navTarget: 'external' },

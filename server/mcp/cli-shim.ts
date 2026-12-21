@@ -420,8 +420,11 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv, desktop = 
       // Legacy state records neither the installer format nor the Electron fallback.
       const build = file === cmd ? buildManagedCliWindowsCmdShim : buildManagedCliPosixShim;
       const matches = [true, false].some(packaged =>
-        [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv =>
-          current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv, packaged })))));
+        [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv => {
+          const expected = build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv, packaged });
+          return current.equals(Buffer.from(expected)) || (file === posix && BRAND.legacy.displayNames.some(name =>
+            current.equals(Buffer.from(expected.replace('# Managed by ' + BRAND.displayName + ' —', '# Managed by ' + name + ' —')))));
+        }));
       if (!matches) throw new Error('CLI shim has been modified');
     }
     for (const { file, identity } of managedLinks(state)) {

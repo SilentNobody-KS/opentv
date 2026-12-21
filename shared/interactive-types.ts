@@ -1,4 +1,5 @@
 import interactiveCopy from "./interactive-copy.json" with { type: "json" };
+import type { InteractiveShareSummary } from "./interactive-share.ts";
 
 /**
  * Shared Interactive Film-Game (互动影游) manifest, runtime state machine,
@@ -364,6 +365,7 @@ export interface InteractiveStorySummary {
   errorCount?: number;
   updatedAt: string;
   createdAt: string;
+  share?: InteractiveShareSummary;
 }
 
 export type ValidationIssueCode =

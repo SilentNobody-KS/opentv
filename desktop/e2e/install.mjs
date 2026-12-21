@@ -1,3 +1,4 @@
+import { telemetryOff, verifyTelemetry } from '../scripts/smoke-telemetry.mjs';
 import { installedTests } from '../scripts/installed-tests.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -84,7 +85,7 @@ async function smoke(installer) {
   const { config, ...options } = launchOptions(target.executable, join(work, 'profile'));
   const { env } = options;
   for (const dir of [dirname(config), env.APPDATA, env.LOCALAPPDATA]) await mkdir(dir, { recursive: true });
-  await writeFile(config, JSON.stringify({ settings: { locale: 'en-US', telemetryEnabled: false } }));
+  await writeFile(config, JSON.stringify({ settings: { locale: 'en-US', ...telemetryOff } }));
   let seed;
   async function launch(overwriteRunning = false) {
     const { child, page, close } = await launchPackaged(options);
@@ -94,7 +95,9 @@ async function smoke(installer) {
         windows: win ? target.windows : undefined, isPublic,
       });
       const origin = new URL(page.url()).origin;
-      const { apiToken } = await readRuntime(env.OPENTV_RUNTIME_PATH, origin);
+      const runtime = await readRuntime(env.OPENTV_RUNTIME_PATH, origin);
+      await verifyTelemetry(runtime, config);
+      const { apiToken } = runtime;
       seed ??= await seedProject(origin, apiToken);
       await verifyProject(seed, config, origin, apiToken);
       if (overwriteRunning) {

@@ -1,3 +1,4 @@
+import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
 import type { CatalogQuery } from './catalog-query.ts';
 import { telemetryConsent } from '../../shared/telemetry-consent.ts';
@@ -124,7 +125,7 @@ import {
   getAccountBalanceUsd as getOpenDesignAccountBalanceUsd,
   getAccountStatus as getOpenDesignAccountStatus,
   getAgentLinkProfile as getOpenDesignAgentLinkProfile,
-  getAgentSessionIdentity, getOpenDesignCacheEpoch,
+  getAgentSessionIdentity, getOpenDesignCacheEpoch, localCanvasDraftScope,
   listOpenDesignModelsWithWarnings, listOpenDesignTextModels,
   logoutOpenDesign,
   startLogin as startOpenDesignLogin,
@@ -146,6 +147,7 @@ export interface OpenTvConfigFile {
   providers?: ProviderConfig[];
   customAgents?: CustomAgentConfig[];
   settings?: UserSettingsConfig;
+  explicitModelDefaults?: UserSettingsConfig['defaultModels'];
   uiPreferenceSources?: UiPreferenceSources;
   openDesignWorkspaceByUser?: Record<string, string>;
   [key: string]: unknown;
@@ -942,12 +944,7 @@ export class ProviderService {
     const uiPrefs = unreadable ? {} : extractConfigUiPreferences(cfg);
     return {
       defaultAgent: normalizeDefaultAgent(s.defaultAgent),
-      defaultModels: {
-        text: s.defaultModels?.text ?? DEFAULT_MODEL_BY_MODALITY.text,
-        image: s.defaultModels?.image ?? DEFAULT_MODEL_BY_MODALITY.image,
-        video: s.defaultModels?.video ?? DEFAULT_MODEL_BY_MODALITY.video,
-        audio: s.defaultModels?.audio ?? DEFAULT_MODEL_BY_MODALITY.audio,
-      },
+      defaultModels: effectiveModelDefaults(s.defaultModels),
       permissionMode: validPermissionMode(s.permissionMode) ?? 'auto',
       followUpBehavior: s.followUpBehavior ?? 'steer',
       autoGenerateMultimodal: s.autoGenerateMultimodal ?? true,
@@ -958,6 +955,11 @@ export class ProviderService {
       ...uiPrefs,
       ...openSkydivePositionSetting(unreadable ? undefined : s.openSkydivePosition),
     };
+  }
+
+  async getConfiguredModelDefaults() {
+    const { config } = await this.readConfigFileState();
+    return configuredModelDefaults(config.settings?.defaultModels, config.explicitModelDefaults);
   }
 
   async getUserSettings(): Promise<UserSettingsConfig> {
@@ -974,12 +976,11 @@ export class ProviderService {
     return { values, sources };
   }
 
-  private async getOpenDesignScopeOptions(): Promise<GetAccountStatusOptions> {
+  async getOpenDesignScopeOptions(): Promise<GetAccountStatusOptions> {
     const cfg = await this.readConfigFile();
-    const legacyRaw =
-      cfg.settings && typeof cfg.settings === 'object' && !Array.isArray(cfg.settings)
-        ? (cfg.settings as Record<string, unknown>).openDesignWorkspaceByUser
-        : undefined;
+    const legacyRaw = cfg.settings && typeof cfg.settings === 'object' && !Array.isArray(cfg.settings)
+      ? (cfg.settings as Record<string, unknown>).openDesignWorkspaceByUser
+      : undefined;
     const map = {
       ...sanitizeWorkspaceByUserMap(legacyRaw),
       ...sanitizeWorkspaceByUserMap(cfg.openDesignWorkspaceByUser),
@@ -1026,16 +1027,12 @@ export class ProviderService {
           return null;
         }
       }
-      const nextSources = unreadable
-        ? {}
-        : { ...sanitizeUiPreferenceSources(cfg.uiPreferenceSources, prevUiPrefs) };
+      const nextSources = unreadable ? {} : { ...sanitizeUiPreferenceSources(cfg.uiPreferenceSources, prevUiPrefs) };
       const nextUiPrefs: PersistedUiPreferences = { ...prevUiPrefs };
       for (const key of UI_PREFERENCE_KEYS) {
         const incoming = patchUiPrefs[key];
         if (incoming === undefined) continue;
-        if (uiPreferenceSource === 'migrated' && prevUiPrefs[key] !== undefined) {
-          continue;
-        }
+        if (uiPreferenceSource === 'migrated' && prevUiPrefs[key] !== undefined) continue;
         (nextUiPrefs as Record<string, unknown>)[key] = incoming;
         nextSources[key] = uiPreferenceSource;
       }
@@ -1043,12 +1040,7 @@ export class ProviderService {
       const prior = telemetryConsent(cfg.settings, unreadable);
       const merged: UserSettingsConfig = {
         defaultAgent: normalizeDefaultAgent(patch.defaultAgent ?? prev.defaultAgent),
-        defaultModels: {
-          text: patch.defaultModels?.text ?? prev.defaultModels?.text ?? DEFAULT_MODEL_BY_MODALITY.text,
-          image: patch.defaultModels?.image ?? prev.defaultModels?.image ?? DEFAULT_MODEL_BY_MODALITY.image,
-          video: patch.defaultModels?.video ?? prev.defaultModels?.video ?? DEFAULT_MODEL_BY_MODALITY.video,
-          audio: patch.defaultModels?.audio ?? prev.defaultModels?.audio ?? DEFAULT_MODEL_BY_MODALITY.audio,
-        },
+        defaultModels: effectiveModelDefaults(prev.defaultModels, patch.defaultModels),
         permissionMode: validPermissionMode(patch.permissionMode) ?? validPermissionMode(prev.permissionMode) ?? 'auto',
         followUpBehavior: patch.followUpBehavior ?? prev.followUpBehavior ?? 'steer',
         autoGenerateMultimodal:
@@ -1075,6 +1067,11 @@ export class ProviderService {
       nextSettings = merged;
       const cleanedSources = sanitizeUiPreferenceSources(nextSources, nextUiPrefs);
       const nextConfig: OpenTvConfigFile = { ...cfg, settings: merged };
+      if (patch.defaultModels) nextConfig.explicitModelDefaults = recordModelChoices(prev.defaultModels, cfg.explicitModelDefaults, patch.defaultModels);
+      // Let idle CLI/MCP processes detect an intervening opt-out even after a new grant.
+      if (prior.telemetryEnabled && !merged.telemetryEnabled) {
+        nextConfig.telemetryRevocation = (Number.isSafeInteger(cfg.telemetryRevocation) ? Number(cfg.telemetryRevocation) : 0) + 1;
+      }
       if (patchUiPrefs.locale && uiPreferenceSource === 'explicit') delete nextConfig.desktopLocaleDefault;
       if (Object.keys(cleanedSources).length > 0) nextConfig.uiPreferenceSources = cleanedSources;
       else delete nextConfig.uiPreferenceSources;
@@ -1198,10 +1195,11 @@ export class ProviderService {
       this.clearModelCatalogCache();
     }
     this.lastAccountCacheKey = nextKey;
-    return {
-      ...status,
-      mode,
-    };
+    return { ...status, mode };
+  }
+
+  async getCanvasDraftScope() {
+    return localCanvasDraftScope(await this.getOpenDesignScopeOptions());
   }
 
   async getAgentSessionIdentity() {
@@ -3020,7 +3018,7 @@ export class ProviderService {
         model: model.id,
         prompt: req.prompt,
         aspectRatio: req.aspectRatio,
-        resolution: req.resolution,
+        resolution: req.resolution, referenceImages: req.referenceImages,
         signal: req.signal,
         onProgress: req.onProgress,
       });

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "opentv": {
+      "command": "/usr/bin/node",
+      "args": [
+        "/home/example/升级 模拟/.opentv/run-mcp.mjs"
+      ]
+    }
+  }
+}

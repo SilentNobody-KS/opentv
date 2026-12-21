@@ -22,7 +22,7 @@ import { buildAssetUrl, mimeTypeFromFilename, ProjectStore, sanitizeId, writeJso
 import type { MediaGenerationResult, ProviderService } from '../providers/store.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 import { cropFaceRegion, detectAndClusterFaces, isFaceDetectionAvailable } from './face-detect.ts';
-import { checkSize, downloadVideo, findYtDlp, RemakeError, VIDEO_EXTENSIONS } from './url-ingest.ts';
+import { checkSize, downloadVideo, RemakeError, videoLinkCapabilities, VIDEO_EXTENSIONS } from './url-ingest.ts';
 
 const samples = [
   {
@@ -410,9 +410,9 @@ export class RemakeService {
   }
 
   async capabilities(): Promise<RemakeCapabilities> {
-    const [defaults, text, binary] = await Promise.all([this.modelDefaults(), this.models('text'), findYtDlp()]);
+    const [defaults, text, links] = await Promise.all([this.modelDefaults(), this.models('text'), videoLinkCapabilities()]);
     return {
-      ...defaults, faceDetectionAvailable: isFaceDetectionAvailable(), urlDownloadSupported: true, ytDlpAvailable: !!binary, maxUploadMb: 500,
+      ...defaults, faceDetectionAvailable: isFaceDetectionAvailable(), urlDownloadSupported: true, ...links, maxUploadMb: 500,
       maxDurationSec: 300, maxShots: 60, defaultVideoConcurrency: 5,
       ttsAvailable: !!defaults.audioModel, textRewriteAvailable: !!text.length,
     };

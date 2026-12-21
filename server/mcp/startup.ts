@@ -30,23 +30,23 @@ export async function syncStartupIntegrations(options: {
         value => value.failedHosts?.length ? false : value.connectedHosts.length ? true : undefined);
       connected.push(...result.connectedHosts);
       failed.push(...result.failedHosts ?? []);
-    } catch (error) {
-      console.warn('[opentv-mcp] Startup auto-connect skipped:', error instanceof Error ? error.message : String(error));
+    } catch {
+      console.warn('[opentv-mcp] Startup auto-connect skipped');
     }
   }
   if (!signal.aborted && autoDetect()) {
     try {
       const result = await syncInstalledMcpHosts(hosts);
       failed.push(...result.failedHosts ?? []);
-    } catch (error) {
-      console.warn('[opentv-mcp] Startup host sync skipped:', error instanceof Error ? error.message : String(error));
+    } catch {
+      console.warn('[opentv-mcp] Startup host sync skipped');
     }
   }
   if (!signal.aborted && shouldSyncCliShimOnStartup({ repoRoot })) {
     try {
       await installManagedCliShim({ repoRoot, projectsDir, desktopAppPath, startup: true });
-    } catch (error) {
-      console.warn('[opentv-cli] Startup CLI shim sync skipped:', error instanceof Error ? error.message : String(error));
+    } catch {
+      console.warn('[opentv-cli] Startup CLI shim sync skipped');
     }
   }
   return { connected, failed };
@@ -63,4 +63,21 @@ export async function waitForStartupMcpReady(startupMcpReady: Promise<void>, tim
   ]).finally(() => {
     if (waitTimer) clearTimeout(waitTimer);
   });
+}
+
+// A policy transition can rotate managed sessions but must never discover
+// new clients. Queue behind startup and recheck policy when the work begins.
+export function managedSessionRecovery(enabled: boolean, signal: AbortSignal, autoDetect: () => boolean,
+  options: () => Parameters<typeof syncInstalledMcpHosts>[0], report: (failed: string[]) => void) {
+  let paused = false;
+  return (ready: Promise<void>, disabled: boolean) => {
+    const recover = enabled && paused && !disabled;
+    paused = disabled;
+    if (!recover) return ready;
+    return ready.then(async () => {
+      if (signal.aborted || !autoDetect()) return;
+      const result = await syncInstalledMcpHosts(options());
+      report(result.failedHosts ?? []);
+    }).catch(() => console.warn('[opentv-mcp] Could not refresh managed sessions'));
+  };
 }

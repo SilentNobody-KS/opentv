@@ -733,20 +733,8 @@ export interface OpenDesignWorkspaceSummary {
   memberStatus?: string;
 }
 
-export interface OpenDesignBillingOverview {
-  balanceUsd: number;
-  subscriptionCreditsUsd?: number;
-  rechargeCreditsUsd?: number;
-  planTier?: string;
-  planStatus?: string;
-  billingInterval?: string;
-  billingMode?: string;
-  expiresAt?: string;
-  totalConsumedUsd?: number;
-  todayConsumedUsd?: number;
-  source: 'workspace_snapshot' | 'personal_summary' | 'profile';
-  updatedAt?: string;
-}
+import type { OpenDesignBillingOverview } from './workspace-billing.ts';
+export type { OpenDesignBillingOverview } from './workspace-billing.ts';
 
 export interface AccountStatus {
   credentialError?: 'KEYCHAIN_UNAVAILABLE';

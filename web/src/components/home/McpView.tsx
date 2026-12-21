@@ -1,3 +1,4 @@
+import { mcpConfigPreview } from '../../utils/mcpConfigPreview';
 import { BRAND, MAC_APP_NAME } from '@shared/brand';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import { formatUserError } from '../../utils/errorDisplay';
@@ -277,16 +278,17 @@ export function McpView() {
     if (!rawReason) {
       return isZh ? '启动器路径或内置 Skills 需要同步更新。' : 'Launcher or bundled skills need sync.';
     }
-    if (!isZh) return rawReason;
+    const staleSession = 'HTTP session authorization or address is stale.';
+    if (!isZh) return rawReason.replace(staleSession, t.plugins.staleSession);
     const parts: string[] = [];
     if (rawReason.includes('Managed launcher points to an older')) parts.push('受管启动器指向旧版路径');
     if (rawReason.includes('no longer exists')) parts.push('运行时路径已失效');
     if (rawReason.includes('main macOS app binary')) parts.push('需升级为 Helper 静默运行时');
     if (rawReason.includes('current managed launcher')) parts.push('配置未指向当前受管启动器');
-    if (rawReason.includes('HTTP session authorization')) parts.push(t.plugins.staleSession);
     if (rawReason.includes('HTTP endpoint')) parts.push('HTTP 端口与当前服务不一致');
     if (rawReason.includes('skills need sync')) parts.push('内置 Skills 需更新同步');
-    return parts.length > 0 ? `${parts.join('，')}。` : rawReason;
+    const other = parts.length ? `${parts.join('，')}。` : '';
+    return rawReason.includes(staleSession) ? t.plugins.staleSession + other : other || rawReason;
   };
 
   const openExternalDeeplink = async (url: string): Promise<{ ok: boolean; error?: string }> => {
@@ -336,10 +338,7 @@ export function McpView() {
       setCopiedId(id);
       schedule(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     } else {
-      pushToast(
-        isZh ? '自动复制失败，请手动选中文本复制' : 'Clipboard unavailable — please select and copy manually',
-        'error',
-      );
+      pushToast(t.plugins.copyFailed, 'error');
     }
   };
 
@@ -1043,9 +1042,7 @@ export function McpView() {
                               ? '连接中...'
                               : 'Connecting...'
                             : activeConnStatus === 'outdated'
-                              ? isZh
-                                ? '一键修复'
-                                : 'Repair'
+                              ? t.plugins.repair
                               : activeConnStatus === 'connected'
                                 ? isZh
                                   ? '重新同步'
@@ -1186,7 +1183,7 @@ export function McpView() {
                     />
                   )}
 
-                  {isManualOnly && <pre className="otv-code-block">{activeConfigText}</pre>}
+                  {isManualOnly && <pre className="otv-code-block">{mcpConfigPreview(activeConfigText)}</pre>}
 
                   {/* Single Clean 1-Line Verification Prompt */}
                   <div className="otv-mcp-verify-block">
@@ -1335,7 +1332,7 @@ export function McpView() {
                         <div className="otv-mcp-field-label">
                           {activeClient.format.toUpperCase()}
                         </div>
-                        <pre className="otv-code-block">{activeConfigText}</pre>
+                        <pre className="otv-code-block">{mcpConfigPreview(activeConfigText)}</pre>
                       </div>
                     )}
 
@@ -1350,9 +1347,10 @@ export function McpView() {
                             size="xs"
                             className="otv-mcp-copy-btn"
                             icon={copiedId === 'endpoint' ? <RiCheckLine size={12} aria-hidden="true" /> : <RiFileCopyLine size={12} aria-hidden="true" />}
-                            onClick={() => void copyText('endpoint', endpointUrl)}
+                            disabled={!activeClient.httpConfigText}
+                            onClick={() => activeClient.httpConfigText && void copyText('endpoint', activeClient.httpConfigText)}
                           >
-                            <span>{copiedId === 'endpoint' ? t.app.copied : t.app.copy}</span>
+                            <span>{copiedId === 'endpoint' ? t.app.copied : t.plugins.copyConfig}</span>
                           </Button>
                         </div>
                       </div>

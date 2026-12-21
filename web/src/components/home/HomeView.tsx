@@ -60,6 +60,7 @@ import {
 } from '../../utils/composerFiles';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 import { HomeExamples } from './HomeExamples';
+import { HomeSeedanceBanner } from './HomeSeedanceBanner';
 import { RecentProjects } from './RecentProjects';
 
 interface StagedLocalFile extends ComposerAttachmentItem {
@@ -1394,11 +1395,8 @@ export function HomeView() {
         </div>
       </section>
 
-      <FeaturedTemplateWall
-        busy={busy}
-        openingCaseId={openingCaseId}
-        onOpeningChange={setOpeningCaseId}
-      />
+      <HomeSeedanceBanner busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />
+      <FeaturedTemplateWall busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />
     </div>
   );
 }

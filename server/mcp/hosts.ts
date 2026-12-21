@@ -1002,11 +1002,6 @@ async function inspectManagedSkillsInDir(options: {
   return { installedSkills, upToDate };
 }
 
-// Older installs had no ownership flag. Only the default URL is unambiguous.
-function httpOwner(record?: HostInstallRecord) {
-  return record?.desktopEndpoint ?? ((record?.endpoint ?? defaultHttpEndpoint) === defaultHttpEndpoint ? 'stable' : 'custom');
-}
-
 export async function inspectMcpHostStatuses(options: {
   repoRoot?: string;
   home?: string;
@@ -1127,11 +1122,11 @@ export async function inspectMcpHostStatuses(options: {
       }
     } else if (entry.transport === 'http') {
       const normalizedUrl = (entry.url ?? '').replace(/\/+$/, '');
-      if (session && httpOwner(saved) === sessionProfile(session, env)) {
+      if (session) {
         const expected = hostEntry(host, { type: 'http', url: session.endpoint }, session);
         if (fingerprint(entry.raw) !== fingerprint(expected)) reasons.push('HTTP session authorization or address is stale.');
       } else if (normalizedUrl && normalizedUrl !== endpoint && normalizedUrl !== defaultHttpEndpoint) {
-        reasons.push(`Configured HTTP endpoint (${normalizedUrl}) differs from ${endpoint}.`);
+        reasons.push('Configured HTTP endpoint differs from the current address.');
       }
     }
     if (saved?.skillsDirectory && !skillInfo.upToDate) {
@@ -1576,29 +1571,6 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     launcherUpdated = true;
   }
 
-  const availableSkills = await listBundledSkills(repoRoot);
-  const updatedSkills = new Set<string>();
-  const skippedSkills = new Set<string>();
-  const syncedSkillDirs = new Set<string>();
-
-  for (const [host, record] of hostEntries) {
-    if (!record.skillsDirectory) continue;
-    const resolvedDir = path.resolve(record.skillsDirectory);
-    const dirKey = skillDirectoryKey(resolvedDir);
-    if (syncedSkillDirs.has(dirKey)) continue;
-    await syncSkillsNonDestructive({
-      repoRoot,
-      skillsDirectory: resolvedDir,
-      availableSkills,
-      home,
-      host,
-      appVersion,
-      updatedSkills,
-      skippedSkills,
-    });
-    syncedSkillDirs.add(dirKey);
-  }
-
   // Heal stale runtime command paths in owned stdio host configs (e.g. moved/upgraded Electron app).
   const nodeRuntime = resolveExternalNodeRuntime({
     explicitNodeBinary: options.nodeBinary,
@@ -1608,7 +1580,6 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
   });
   const updatedHosts: string[] = [];
   const failedHosts: string[] = [];
-
   for (const [host, record] of hostEntries) {
     if (!isSupportedMcpHost(host)) continue;
     let configFile: string;
@@ -1625,7 +1596,15 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     }
     if (record.transport === 'http') {
       const session = options.session;
-      if (!session || !existing.present || httpOwner(record) !== sessionProfile(session, env)) continue;
+      if (!session || !existing.present) continue;
+      const profile = sessionProfile(session, env);
+      if (record.desktopEndpoint ? record.desktopEndpoint !== profile : profile !== 'stable') continue;
+      // Legacy custom URLs have no ownership flag. Adopt only a stock entry
+      // on the live Studio port, or the historical default.
+      if (!record.desktopEndpoint && (record.endpoint ?? defaultHttpEndpoint) !== defaultHttpEndpoint) {
+        if (record.endpoint !== session.endpoint || !isStudioEndpoint(session.endpoint) ||
+            fingerprint(existing.raw) !== fingerprint(hostEntry(host, { type: 'http', url: session.endpoint }))) continue;
+      }
       if (existing.transport !== 'http' || !isStudioEndpoint(existing.url)) { failedHosts.push(host); continue; }
       const next = hostEntry(host, { type: 'http', url: session.endpoint }, session);
       if (fingerprint(existing.raw) === fingerprint(next)) continue;
@@ -1660,6 +1639,20 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     } catch {
       failedHosts.push(host);
     }
+  }
+
+  const availableSkills = await listBundledSkills(repoRoot);
+  const updatedSkills = new Set<string>();
+  const skippedSkills = new Set<string>();
+  const directories = new Map<string, boolean>();
+  for (const [host, record] of hostEntries) {
+    if (!record.skillsDirectory) continue;
+    const skillsDirectory = path.resolve(record.skillsDirectory);
+    const key = skillDirectoryKey(skillsDirectory);
+    if (!directories.has(key)) directories.set(key, await syncSkillsNonDestructive({
+      repoRoot, skillsDirectory, availableSkills, home, host, appVersion, updatedSkills, skippedSkills,
+    }));
+    if (!directories.get(key) && !failedHosts.includes(host)) failedHosts.push(host);
   }
 
   const stateChanged =
@@ -1856,20 +1849,27 @@ async function syncSkillsNonDestructive(options: {
   appVersion: string;
   updatedSkills: Set<string>;
   skippedSkills: Set<string>;
-}): Promise<void> {
-  const toCopy: PlannedSkillCopy[] = [];
+}): Promise<boolean> {
+  const tx = new InstallTransaction(options.home);
+  let complete = true;
   for (const skillName of options.availableSkills) {
     const srcDir = path.resolve(options.repoRoot, 'skills', skillName);
     const targetDir = path.resolve(options.skillsDirectory, skillName);
     if (targetDir === srcDir) continue;
-    if (await needsAutomaticSkillCopy(targetDir, options, options.skippedSkills)) {
-      toCopy.push({ skillName, srcDir, targetDir });
+    try {
+      if (!await needsAutomaticSkillCopy(targetDir, options, options.skippedSkills)) continue;
+      await tx.apply(await stageManagedSkills([{ skillName, srcDir, targetDir }], options));
+      options.updatedSkills.add(skillName);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code ?? '';
+      if (code === 'lock_lost' || code === 'recovery_failed') throw error;
+      await tx.load();
+      complete = false;
+      options.skippedSkills.add(skillName);
+      console.warn('[opentv-mcp] Skill skipped', skillName, ['EACCES', 'EROFS', 'EPERM'].includes(code) ? code : 'write_failed');
     }
   }
-  if (toCopy.length > 0) {
-    await new InstallTransaction(options.home).apply(await stageManagedSkills(toCopy, options));
-    for (const item of toCopy) options.updatedSkills.add(item.skillName);
-  }
+  return complete;
 }
 
 export function shouldAutoConnectMcpOnStartup(

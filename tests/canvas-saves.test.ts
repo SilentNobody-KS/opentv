@@ -564,24 +564,26 @@ test('extended offline editing cannot evict the lost ACK for an undone deletion'
   assert.deepEqual(disk!.nodes.map(node => node.id), ['restored', 'edit-7']);
 });
 
-test('a failed account bootstrap warns once without blocking a standalone save', async t => {
-  const { useAppStore, api } = await loadCanvasStore(t);
-  const doc = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
-  const warnings: string[] = [];
-  useAppStore.setState({
-    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc },
-    bootstrapped: true, accountStatus: null, projects: [{ id: 'p', rootDir: '/films' }],
-    locale: 'en-US', pushToast: (message: string) => warnings.push(message),
+for (const bootstrapped of [false, true]) {
+  test(`a ${bootstrapped ? 'failed' : 'pending'} account bootstrap warns once without blocking a standalone save`, async t => {
+    const { useAppStore, api } = await loadCanvasStore(t);
+    const doc = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+    const warnings: string[] = [];
+    useAppStore.setState({
+      activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc },
+      bootstrapped, accountStatus: null, projects: [{ id: 'p', rootDir: '/films' }],
+      locale: 'en-US', pushToast: (message: string) => warnings.push(message),
+    });
+    let saves = 0;
+    api.saveCanvas = async (_: string, canvas: CanvasDocument) => { saves++; return canvas; };
+    await useAppStore.getState().saveActiveCanvas(true);
+    await useAppStore.getState().saveActiveCanvas(true);
+    for (let i = 0; i < 100 && !warnings.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(saves, 2);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Local recovery is unavailable/);
   });
-  let saves = 0;
-  api.saveCanvas = async (_: string, canvas: CanvasDocument) => { saves++; return canvas; };
-  await useAppStore.getState().saveActiveCanvas(true);
-  await useAppStore.getState().saveActiveCanvas(true);
-  for (let i = 0; i < 100 && !warnings.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
-  assert.equal(saves, 2);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /Local recovery is unavailable/);
-});
+}
 
 test('ambiguous Undo asks before overwriting a deletion by another writer', async t => {
   const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
@@ -835,4 +837,51 @@ test('the approved native discard waits for every affected canvas', async () => 
   await discard;
   assert.equal(done, true);
   await saves.canLeave(() => true);
+});
+
+test('an immediate flush joins the startup save and its ACK retires the original draft exactly once', async t => {
+  const { useAppStore, api } = await loadCanvasStore(t);
+  const doc = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  const actions: string[][] = [];
+  Object.assign(window, { __OPENTV_DESKTOP__: {
+    canvasDrafts: async ({ action, key }: { action: string; key: string[] }) => {
+      actions.push([action, key[0]]);
+      return {};
+    },
+  } });
+  useAppStore.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc }, projects: [{ id: 'p', rootDir: '/films' }],
+    startupDraftScope: 'local', accountStatus: null, bootstrapped: false,
+  });
+  const response = Promise.withResolvers<typeof doc>();
+  let writes = 0;
+  api.saveCanvas = () => { writes++; return response.promise; };
+  const { saveActiveCanvas } = useAppStore.getState();
+  await saveActiveCanvas();
+  const first = saveActiveCanvas(true);
+  useAppStore.setState({ accountStatus: { signedIn: true, userId: 'another' }, bootstrapped: true });
+  const second = saveActiveCanvas(true);
+  assert.deepEqual(actions, [['put', 'local']]);
+  response.resolve({ ...doc, revision: 'two' });
+  await Promise.all([first, second]);
+  assert.equal(writes, 1);
+  assert.deepEqual(actions, [['put', 'local'], ['remove', 'local']]);
+});
+
+test('the local startup scope never authorizes restoring before or across account and workspace changes', async t => {
+  const { useAppStore } = await loadCanvasStore(t);
+  const current = { id: 'a', projectId: 'p', revision: 'r1', name: 'Saved', nodes: [], edges: [] };
+  const draft = { canvas: { ...current, name: 'Private' }, past: [], future: [] };
+  const scope = JSON.stringify(['author', 'team']);
+  useAppStore.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': current },
+    startupDraftScope: scope, projects: [{ id: 'p', rootDir: '/films' }],
+  });
+  for (const accountStatus of [null, { signedIn: false }, { signedIn: true, userId: 'other', workspaceId: 'team' },
+    { signedIn: true, userId: 'author', workspaceId: 'other' }]) {
+    useAppStore.setState({ accountStatus, bootstrapped: Boolean(accountStatus) });
+    const state = useAppStore.getState();
+    assert.equal(state.restoreCanvasDraft([scope, '/films', 'p', 'a', 'writer'], draft, current), false);
+    assert.equal(state.getActiveCanvas(), current);
+  }
 });

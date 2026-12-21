@@ -44,6 +44,21 @@ async function fixture(t: TestContext, provideIdentity = true) {
   return { ...server, root, allowed, request, mcp };
 }
 
+test('hosted project creation and reads ignore local draft identity requests', async t => {
+  const { app, allowed, providers } = await fixture(t);
+  const scope = t.mock.method(providers, 'getCanvasDraftScope', async () => 'host-identity');
+  const headers = { host: 'localhost', 'x-test-session': 'owner', 'X-OpenTV-Draft-Scope': '1', 'content-type': 'application/json' };
+  const created = await app.request('/api/projects', { headers, method: 'POST', body: JSON.stringify({ name: 'Hosted' }) });
+  assert.equal(created.status, 201);
+  const data = await created.json();
+  assert.equal('draftScope' in data, false);
+  allowed.add(data.project.id);
+  const read = await app.request('/api/projects/' + data.project.id, { headers });
+  assert.equal(read.status, 200);
+  assert.equal('draftScope' in await read.json(), false);
+  assert.equal(scope.mock.callCount(), 0);
+});
+
 test('hosted blank and prompted projects finish before registration and never grant later access', async t => {
   const { request, allowed } = await fixture(t);
   for (const initialPrompt of ['', 'Opening scene']) {

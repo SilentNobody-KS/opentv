@@ -1,3 +1,4 @@
+import { LegacyVoiceServices } from './LegacyVoiceServices';
 import { BRAND } from '@shared/brand';
 import { visibleInterval } from '@/utils/visibleInterval';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -342,6 +343,8 @@ export function OpenSkydiveSettingsSection() {
             </div>
           </div>
         </div>
+
+        {host.surface === 'desktop' && <LegacyVoiceServices />}
 
         {/* 1. System Permissions Summary (top of OpenSkydive settings) */}
         <section className="otv-sc-card">

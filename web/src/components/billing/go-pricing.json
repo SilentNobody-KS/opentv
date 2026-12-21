@@ -93,5 +93,5 @@
   {"slug":"elevenlabs-v3","name":"ElevenLabs V3","type":"audio","provider":"ElevenLabs","icon":"https://r.open-design.ai/files/5bffdf281e83039cac4b02a753a8ca28b95e1cded18e62d2a5e62be608adf346","price":"$0.1 / 1K chars","input":"","output":""},
   {"slug":"tripo-3-0","name":"Tripo 3.0","type":"3d","provider":"Tripo","icon":"https://go.open-design.ai/model-icons/tripo.svg","price":"$0.3 / gen","input":"","output":""},
   {"slug":"worldlabs-atlas","name":"World Labs Atlas","type":"3d","provider":"World Labs","icon":"https://go.open-design.ai/model-icons/worldlabs.svg","price":"$1 / gen","input":"","output":""},
-  {"slug":"magi-2","name":"MAGI-2","type":"video","provider":"Sand.ai","icon":"https://r.open-design.ai/files/a20a7ad0b9ec211f1f578e7d0b52b754d439cf6e484696fb4bcce76f79113464","price":"$0.08/sec","input":"","output":""}
+  {"slug":"magi-2","name":"MAGI-2","type":"video","provider":"Sand.ai","icon":"https://r.open-design.ai/files/a20a7ad0b9ec211f1f578e7d0b52b754d439cf6e484696fb4bcce76f79113464","price":"$0.048/sec","input":"","output":""}
 ]

@@ -151,10 +151,10 @@ test('Pricing sends one AMR intent through the real sidecar and refreshes the wa
   await (await page.$$('.tv-categories [role="tab"]'))[1].click();
   const videoPrices = await page.$$eval('.tv-rates tbody tr', rows =>
     rows.map(row => row.querySelector('td:last-child')?.textContent));
-  assert.equal(videoPrices.length, 7);
+  assert.equal(videoPrices.length, 8);
   assert.ok(videoPrices.every(price => price?.endsWith(' / 条')));
-  assert.equal(videoPrices[0], '$0.6912 / 条');
-  assert.match(await page.$eval('.tv-rates .tv-info', el => el.getAttribute('data-icon-tooltip') ?? ''), /720p · 5秒 · 有参考视频/);
+  assert.deepEqual(videoPrices.slice(0, 2), ['$6.0264 / 条', '$0.6912 / 条']);
+  assert.match(await page.$eval('.tv-rates tbody tr:nth-child(2) .tv-info', el => el.getAttribute('data-icon-tooltip') ?? ''), /720p · 5秒 · 有参考视频/);
   holdConfig = false;
   await page.evaluate(() => {
     const button = document.querySelector<HTMLButtonElement>('.tv-packs .tv-pay')!;

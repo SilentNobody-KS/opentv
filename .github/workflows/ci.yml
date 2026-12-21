@@ -436,6 +436,8 @@ jobs:
         timeout-minutes: 8
         working-directory: desktop
         env:
+          OPENTV_TELEMETRY: '0'
+          DO_NOT_TRACK: '1'
           OPENTV_E2E_REPORTS: ${{ runner.temp }}/test-results/desktop
           OPENTV_E2E_NO_SANDBOX: '1'
         run: |
@@ -461,7 +463,7 @@ jobs:
             --test-coverage-include='server/**/*.ts' --test-coverage-include='desktop/src/**/*.ts' \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/coverage.info" \
-            tests/unit.test.ts desktop/scripts/{updates,startup}.test.mjs
+            tests/unit.test.ts tests/http-shutdown.test.ts desktop/scripts/{updates,startup}.test.mjs
           awk -F: '
             BEGIN { print "### Unit coverage (loaded files)\n\n| Source | Lines | Branches | Functions |\n|---|---:|---:|---:|" }
             /^SF:/ { split($2, path, "/"); group = path[1]; groups[group] = 1 }

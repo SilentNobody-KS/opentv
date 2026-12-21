@@ -1,3 +1,4 @@
+import { readPlanPerks } from './plan-perks.ts';
 import { pricingClient } from './pricing-client.ts';
 import {
   buildFallbackPricingConfig,
@@ -109,6 +110,9 @@ export async function getOpenTvPricingConfig(
 
     if (sharedResult) {
       anyPrismHit = true;
+      config.planPerks = readPlanPerks(sharedResult.data);
+      const pointer = desktopPricingResourceSchema.pick({ membershipResourceId: true }).safeParse(sharedResult.data);
+      if (pointer.data?.membershipResourceId) config.membershipResourceId = pointer.data.membershipResourceId;
       config.meta.sharedPricingVersion = sharedResult.meta.version;
       config.meta.sharedPricingSchemaVersion = sharedResult.meta.schemaVersion;
       const repeatTiers = parseSharedPricingRepeatTiers(sharedResult.data);
@@ -125,6 +129,7 @@ export async function getOpenTvPricingConfig(
 
     if (desktopResult) {
       anyPrismHit = true;
+      if (desktopResult.data.membershipResourceId) config.membershipResourceId = desktopResult.data.membershipResourceId;
       config.meta.desktopPricingVersion = desktopResult.meta.version;
       const d = desktopResult.data;
       if (d.presetsUsd?.length) config.presetsUsd = [...d.presetsUsd];

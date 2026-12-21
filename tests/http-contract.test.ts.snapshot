@@ -48,6 +48,7 @@ exports[`local HTTP methods and paths 1`] = `
     "GET /api/analytics/usage",
     "GET /api/assets",
     "GET /api/billing/balance",
+    "GET /api/billing/membership",
     "GET /api/covers/ab-compare.jpg",
     "GET /api/covers/cyber-changan.jpg",
     "GET /api/covers/digital-lipsync.jpg",
@@ -343,6 +344,7 @@ exports[`local HTTP methods and paths 1`] = `
   ],
   "remake": [
     "ALL /api/remake/*",
+    "DELETE /api/remake/adapt/link-preview/:id",
     "DELETE /api/remake/sessions/:projectId/roles/:roleId",
     "GET /api/remake/adapt/:analysisId",
     "GET /api/remake/adapt/:analysisId/media/:filename",
@@ -364,6 +366,7 @@ exports[`local HTTP methods and paths 1`] = `
     "POST /api/remake/adapt/analyze",
     "POST /api/remake/adapt/build-workflow",
     "POST /api/remake/adapt/draft-script",
+    "POST /api/remake/adapt/link-preview",
     "POST /api/remake/adapt/lookup",
     "POST /api/remake/adapt/replan",
     "POST /api/remake/adapt/revise-shot",

@@ -18,3 +18,11 @@ targetRules = ["generic-api-key"]
 paths = ['''(^|/)tests/local-h3\.test\.ts$''']
 regexTarget = "secret"
 regexes = ['''^secret-(atlas|fal)-key-(123|456)$''']
+
+[[allowlists]]
+description = "Synthetic machine ID fixture in earlier PR commit of tests/tracking-device-and-guards.test.ts"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)tests/tracking-device-and-guards\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^SECRET-OS-HW-UUID-99887766$''']

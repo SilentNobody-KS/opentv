@@ -82,7 +82,7 @@ test('pricing, help, canvas save, local generation and MP4 export', async ({ des
     await ui('dock-modes-popover').getByText(/Text to Video|文生视频/).click();
     // The initial catalog can still be loading when the mode changes.
     await ui('dock-models-btn').click();
-    await page.locator('.otv-model-row').filter({ hasText: 'MiniMax H3 · Local Free (T2V' }).click();
+    await page.locator('.otv-model-row').filter({ has: page.getByText(model, { exact: true }) }).click();
     const input = page.locator('.otv-dock-prompt-input');
     await input.click();
     const [response] = await Promise.all([

@@ -166,3 +166,18 @@ test('cleanup leaves same-target user links behind redirected directories or at 
   assert.equal(await fs.readlink(reused.linkedPath!), shim.shimPath);
   assert.ok(!existsSync(shim.shimPath));
 });
+
+for (const platform of ['linux', 'win32'] as const) {
+  test('cleanup recognizes the original 0.1.3 POSIX shim before startup refresh on ' + platform, async t => {
+    const opts = await fixture(t);
+    const shim = await installManagedCliShim({ ...opts, platform, appVersion: '0.1.3', nodeBinary: process.execPath });
+    const file = path.join(shim.binDir, 'opentv');
+    const old = (await readFile(file, 'utf8')).replace(/^# Managed by .* —/m, '# Managed by OpenDesign TV —');
+    await writeFile(file, old + 'echo custom\n');
+    assert.deepEqual((await cleanupLocalIntegrations(opts.env)).failedHosts, ['cli']);
+    assert.equal(await readFile(file, 'utf8'), old + 'echo custom\n');
+    await writeFile(file, old);
+    assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
+    assert.ok(!existsSync(file) && !existsSync(shim.shimPath));
+  });
+}

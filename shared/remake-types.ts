@@ -234,6 +234,7 @@ export interface RemakeSession {
 export interface RemakeCapabilities {
   urlDownloadSupported: boolean;
   ytDlpAvailable: boolean;
+  ytDlpAutoSetup?: boolean;
   faceDetectionAvailable: boolean;
   maxUploadMb: number;
   maxDurationSec: number;

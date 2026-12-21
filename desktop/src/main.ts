@@ -23,7 +23,7 @@ import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch
 import { toastRequest, updateReadiness } from './updateActivation.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
-import { splashUrl, startupTiming } from './startup.ts';
+import { splashUrl, startupPaths, startupTiming } from './startup.ts';
 import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
@@ -48,15 +48,8 @@ const loadPermissionGuide = () => permissionGuide ??= import('./permissionGuide.
 const extraCa = process.env.OPENTV_EXTRA_CA_CERTS;
 delete process.env.OPENTV_EXTRA_CA_CERTS;
 
-const __filename = fileURLToPath(import.meta.url);
-const srcDir = path.dirname(__filename);
-
-function normalizePlatform(raw: NodeJS.Platform = process.platform): DesktopPlatform {
-  if (raw === 'darwin' || raw === 'win32') return raw;
-  return 'linux';
-}
-
-const platform = normalizePlatform(process.platform);
+const srcDir = path.dirname(fileURLToPath(import.meta.url));
+const platform: DesktopPlatform = process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'linux';
 const candidate = desktopEnvironment?.candidate;
 declare const __OPENTV_UPDATE_CHANNEL__: UpdateChannel;
 const updateChannel = typeof __OPENTV_UPDATE_CHANNEL__ === 'undefined' ? 'none' : __OPENTV_UPDATE_CHANNEL__;
@@ -82,15 +75,6 @@ if (existsSync(logs)) app.setPath('logs', logs);
 if (platform !== 'win32') app.setName(profileName);
 if (platform === 'win32' && app.isPackaged) app.setAppUserModelId(isolated ? 'io.opentv.desktop.candidate' : 'io.opentv.desktop');
 
-function resolveAppRoot(): string {
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  const packagedRoot = resourcesPath ? path.join(resourcesPath, 'app-server') : '';
-  if (app.isPackaged && packagedRoot) {
-    return packagedRoot;
-  }
-  return path.resolve(srcDir, '..', '..');
-}
-
 // SSE and video ranges can occupy all six HTTP/1.1 slots on the app origin.
 app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1,localhost');
 const initialArgs = process.argv.slice(1);
@@ -103,10 +87,14 @@ if (!singleLock || toastLaunch) {
   process.exit(0);
 }
 
-const appRoot = resolveAppRoot();
+const { appRoot, resolveDesktopIconPath } = startupPaths(srcDir, app.isPackaged ? process.resourcesPath : undefined);
 const env = process.env;
 const projectsDir = env.OPENTV_PROJECTS_DIR?.trim() || path.join(os.homedir(), 'OpenTVProjects');
 const updateCache = app.isPackaged && updateCacheRoot(os.homedir(), platform, updateChannel, env);
+// Gate every route to the first window, including second-instance and
+// sidecar focus requests arriving before or during the feed check.
+let startupProbe = platform === 'win32' && !!updateCache && existsSync(path.join(updateCache, 'pending', 'update-info.json'));
+let startupInterrupted = false;
 const storage = initializeStorage({
   updates: updateCache ? { root: updateCache, canClean: () => updates?.canCleanCache() ?? false, reserve: () => updates!.reserveCache() } : undefined,
   home: os.homedir(), temp: os.tmpdir(), profile, logs,
@@ -122,7 +110,7 @@ let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArg
 
 const timing = startupTiming();
 const cacheDir = cacheDirectory(profile, app.getVersion());
-const warmProfile = existsSync(path.join(profile, 'Preferences'));
+const warmProfile = existsSync(path.join(profile, 'Preferences')), hadStorage = warmProfile || existsSync(path.join(profile, 'Local Storage'));
 const isCandidate = Boolean(candidate) || updateChannel !== 'stable';
 const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
 const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), isolatedHome) : undefined;
@@ -280,7 +268,7 @@ const recovery = desktopRecovery({
   tracker, diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
   locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
-  prepareStorage: async (url, ses) => sidecar.apiToken ? (await import('./renderer-storage.ts')).migrateRendererStorage(ses, url, warmProfile) : undefined,
+  prepareStorage: async (url, ses) => sidecar.apiToken ? (await import('./renderer-storage.ts')).migrateRendererStorage(ses, url, hadStorage, sidecar.preferredPort) : undefined,
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
@@ -291,7 +279,7 @@ shutdown = createShutdown(
   () => stopThenRelaunch(() => recovery.stop(), () => relaunchAfterStop,
     () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop')),
   automatic => {
-    if (automatic !== undefined && relaunch && (reopenRequested || pending.length)) {
+    if (automatic !== undefined && relaunch && (startupProbe || reopenRequested || pending.length)) {
       return relaunch.afterCommit(profile, app, automatic, pending);
     }
     app.quit();
@@ -308,7 +296,7 @@ shutdown = createShutdown(
     async flush() {
       // Only after the final update check can the pending discard commit.
       await afterCanvasSave?.beforeStop();
-      health?.cancelLaunch();
+      if (!startupProbe) health?.cancelLaunch();
       if (!startupFailed && updateTracking) await updateTracking.flush();
       else if (tracker?.isActive()) await tracker.flush(1000);
     },
@@ -334,14 +322,6 @@ async function requestRelaunch(win: BrowserWindow | null, beforeRelaunch?: () =>
   };
   if (!shutdown.active) await (win && !win.isDestroyed() ? afterCanvasSave('quit', proceed) : proceed());
   return Boolean(relaunchAfterStop);
-}
-
-function resolveDesktopIconPath(): string | undefined {
-  const candidates = [
-    path.resolve(srcDir, '..', 'build', 'icon.png'),
-    path.resolve(appRoot, 'web', 'dist', 'icon-512.png'),
-  ];
-  return candidates.find((p) => existsSync(p));
 }
 
 function dispatchMenuAction(action: DesktopMenuAction): void {
@@ -708,6 +688,7 @@ function installMenu(): void {
 }
 
 function openMainWindow(preferences = readPersistedDesktopPreferences({ configPath }), initial = false): Promise<void> {
+  if (startupProbe) { startupInterrupted = true; return Promise.resolve(); }
   if (startupFailed || shutdown.active) return Promise.resolve();
   if (mainWindow || opening) return opening ?? Promise.resolve();
   // A Mac window can close before its service is ready. Its pending launch
@@ -889,6 +870,7 @@ app.on('second-instance', (_event, argv, cwd, data) => {
 
 let reopenRequested = false;
 app.on('window-all-closed', () => {
+  if (startupProbe) return;
   if (platform !== 'darwin') {
     app.quit();
   } else if (updates?.staged && !shutdown.active && !startupFailed) {
@@ -1061,6 +1043,22 @@ void app.whenReady().then(async () => {
     relaunchRoute = relaunch.consume(profile, app.getVersion(), isolated, pending, Boolean(pendingOpenTarget));
   }
   diagnostics.ready();
+  if (startupProbe && updateCache) {
+    try {
+      const [probe, routes] = await Promise.all([import('./startupUpdate.ts'), import('./updateRelaunch.ts'), initializeUpdates()]);
+      relaunch = routes;
+      if (await probe.finishUpdate({
+        profile, cache: updateCache, channel: updateChannel, current: app.getVersion(), args: initialArgs, isolated, env,
+        locale: currentLocale(), sidecar, start: recovery.start, commit: shutdown.installOnStartup,
+        interrupted: () => startupInterrupted || !!pendingOpenTarget || !!pending.length || !!relaunchRoute || shutdown.active,
+        report: event => updateTracking?.report(event), failedStartup: updateTracking?.failedStartup,
+      })) return;
+    } catch {
+      diagnostics.logger.log('updater', 'warn', 'startup_install_unavailable');
+    }
+    startupProbe = false;
+    if (shutdown.active) return;
+  }
   registerIpc();
   installMenu();
   if (performanceTracker) {

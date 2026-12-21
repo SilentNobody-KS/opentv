@@ -21,6 +21,8 @@ import {
   trackOutboundClick,
 } from '../../tracking/tracert';
 
+import type { membershipAction } from '../../tracking/pricing';
+
 export interface AttributedOutboundLinkProps<A extends UiClickArea = UiClickArea> {
   readonly billingUrl?: string;
   readonly onOpenExternal?: (url: string) => void;
@@ -36,6 +38,7 @@ export interface AttributedOutboundLinkProps<A extends UiClickArea = UiClickArea
   readonly campaign?: string;
   readonly placementId?: string;
   readonly recommendedPlan?: string;
+  readonly membership?: ReturnType<typeof membershipAction>;
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
   readonly className?: string;
@@ -60,6 +63,7 @@ export function AttributedOutboundLink<A extends UiClickArea>({
   campaign,
   placementId,
   recommendedPlan,
+  membership,
   variant = 'secondary',
   size = 'sm',
   className,
@@ -159,6 +163,7 @@ export function AttributedOutboundLink<A extends UiClickArea>({
     }
     if (!freshLink.attributed) return;
     trackOutboundClick({
+      membership,
       area,
       element,
       target: targetKind,

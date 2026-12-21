@@ -73,7 +73,7 @@ export function inspectRelease(release: Release, origin = BRAND.internal.updateF
     const updater = /^latest.*\.yml$/.test(name) ||
       (name.startsWith(assetPrefix) && /(?:\.blockmap|-mac-(arm64|x64)\.zip)$/.test(name));
     const sbom = platforms.some(p => name === `${artifactPrefix}-${version}-${p.id}.cdx.json`);
-    if (!platform && name !== sums && !updater && !sbom) {
+    if (!platform && name !== sums && !updater && !sbom && name !== 'resolver-sources.tar') {
       throw new Error(`Unexpected release asset: ${name}`);
     }
     return { platform, name, size, sha256: digest.slice(7), url: `${base.origin}/${prefix}/${version}/${name}` };

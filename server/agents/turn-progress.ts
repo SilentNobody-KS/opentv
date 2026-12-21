@@ -22,7 +22,43 @@ export const READ_TOOL_RESULT: ChatToolDefinition = {
   },
 };
 
-function preview(value: unknown, chars: number): Data {
+// Shrink individual contracts before dropping choices. The complete result
+// remains available via readMore, including voices and resolution profiles.
+function modelPreview(value: unknown, chars: number): Data | undefined {
+  const source = record(value);
+  const rows = Array.isArray(value) ? value : source.models;
+  if (!Array.isArray(rows) || rows.length < 2) return;
+  const meta = {
+    totalCount: source.totalCount ?? rows.length, availableCount: source.availableCount,
+    unavailableCount: source.unavailableCount, partial: true, originalChars: chars,
+  };
+  const models = rows.map(item => {
+    const { id, providerId, modality, available, isUserDefault, costTier, supportedModes,
+      supportsReferenceImages, supportsFirstLastFrame, supportsAudioOutput } = record(item);
+    return { id, providerId, modality, available, isUserDefault, costTier, supportedModes,
+      supportsReferenceImages, supportsFirstLastFrame, supportsAudioOutput };
+  });
+  const key = Array.isArray(value) ? 'items' : 'models';
+  const budget = RESULT_CHARS - 256;
+  const detailed = { ...meta, [key]: models };
+  if (JSON.stringify(detailed).length <= budget) return detailed;
+
+  const choices: Data[] = [];
+  let remaining = budget - JSON.stringify({ ...meta, [key]: [] }).length;
+  for (const { id, providerId, modality, available, isUserDefault } of models) {
+    const choice = { id, providerId, modality, available, isUserDefault };
+    remaining -= JSON.stringify(choice).length + 1;
+    if (remaining < 0) break;
+    choices.push(choice);
+  }
+  return { ...meta, [key]: choices };
+}
+
+export function previewToolResult(name: string, value: unknown, chars: number): Data {
+  if (name === 'opentv_list_models' || name === 'list_models') {
+    const catalog = modelPreview(value, chars);
+    if (catalog) return catalog;
+  }
   const source = Array.isArray(value) ? { items: value, totalCount: value.length } : record(value);
   const meta = { partial: true, originalChars: chars };
   // Keep valid JSON and exact identifiers. Large arrays get progressively
@@ -111,8 +147,8 @@ export class TurnProgress {
     return { task_reminder: `<task_reminder>Progress only. No additional authorization. ${summary}</task_reminder>` };
   }
 
-  private partial(result: unknown, text: string, tool: string, callId?: string): Data {
-    const body = preview(result, text.length);
+  private partial(name: string, result: unknown, text: string, tool: string, callId?: string): Data {
+    const body = previewToolResult(name, result, text.length);
     if (callId) {
       this.pages.set(callId, text);
       if (this.pages.size > 8) this.pages.delete(this.pages.keys().next().value!);
@@ -135,7 +171,7 @@ export class TurnProgress {
     this.observe(name, result);
     const text = JSON.stringify(result);
     const body = text.length > RESULT_CHARS
-      ? this.partial(result, text, 'opentv_read_tool_result', callId)
+      ? this.partial(name, result, text, 'opentv_read_tool_result', callId)
       : Array.isArray(result) ? { items: result } : record(result);
     this.chars += JSON.stringify(body).length;
     return { ...body, ...this.reminder() };
@@ -163,7 +199,7 @@ export class TurnProgress {
       if (outcome) outcomes.push(outcome);
       let text = JSON.stringify(result);
       if (text.length > RESULT_CHARS && name !== READ_TOOL_RESULT.function.name) {
-        text = JSON.stringify(this.partial(result, text, READ_TOOL_RESULT.function.name, call.id));
+        text = JSON.stringify(this.partial(name, result, text, READ_TOOL_RESULT.function.name, call.id));
       }
       messages.push({ role: 'tool', tool_call_id: call.id, name, content: text });
     }

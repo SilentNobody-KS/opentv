@@ -1,3 +1,14 @@
+import type { AccountStatus } from './types.ts';
+
+// The sidecar issues a new accountScope on restart. Only use that transient
+// identifier if the provider has no stable identity.
+export function draftScope(account: Pick<AccountStatus, 'signedIn' | 'userId' | 'email' | 'accountScope' | 'workspaceId'> | null) {
+  if (!account) return;
+  if (!account.signedIn) return 'local';
+  const user = account.userId || account.email || account.accountScope;
+  if (user) return JSON.stringify([user, account.workspaceId]);
+}
+
 export type DraftKey = [scope: string, root: string, project: string, canvas: string, writer: string];
 
 export const maxDraftBytes = 8 * 1024 * 1024;

@@ -950,7 +950,7 @@ function hasConsistencyPrompt(
   });
 }
 
-function getOrderedIncomingEntries(
+export function getOrderedIncomingEntries(
   canvas: CanvasDocument | undefined,
   nodeId: string,
 ): Array<{ edge: CanvasDocument['edges'][number]; source: CanvasNode }> {

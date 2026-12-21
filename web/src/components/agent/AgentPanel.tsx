@@ -1887,7 +1887,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
 
         {/* Quick command popover */}
         {slashOpen && (
-          <div className="otv-mention-popover otv-slash-popover">
+          <div className="otv-mention-popover otv-slash-popover otv-agent-commands">
             {slashCommands.map((cmd) => (
               <Button
                 variant="plain"

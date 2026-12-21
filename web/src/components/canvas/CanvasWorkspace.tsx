@@ -79,7 +79,7 @@ import type {
 import { api } from '@/api/client';
 import { navigateApp } from '@/router/navigation';
 import { buildWorkspacePath } from '@/router/paths';
-import { confirmCanvasLeave, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
+import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
@@ -233,6 +233,7 @@ const CanvasInner: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const checkingDraft = useAppStore(isCanvasDraftChecking);
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const models = useAppStore((s) => s.models);
   const providers = useAppStore((s) => s.providers);
@@ -1447,6 +1448,7 @@ const CanvasInner: React.FC = () => {
   );
 
   useEffect(() => {
+    if (checkingDraft) return;
     const onFocusNode = (ev: Event) => {
       const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
       if (!detail?.nodeId) return;
@@ -1613,9 +1615,7 @@ const CanvasInner: React.FC = () => {
       window.removeEventListener('paste', onPaste);
     };
   }, [
-    canvasNodes,
-    reactFlow,
-    addNode,
+    checkingDraft, canvasNodes, reactFlow, addNode,
     centerOnNode,
     spawnNodeAtCenter,
     handleAutoLayout,
@@ -2109,7 +2109,7 @@ const CanvasInner: React.FC = () => {
           }}
           connectOnClick={false}
           connectionDragThreshold={5}
-          deleteKeyCode={['Backspace', 'Delete']}
+          deleteKeyCode={checkingDraft ? null : ['Backspace', 'Delete']}
           onPaneClick={(e) => {
             dismissCanvasMenus();
             selectNode(null);

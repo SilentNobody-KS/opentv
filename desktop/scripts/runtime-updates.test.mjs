@@ -1,3 +1,4 @@
+import { testStartupWindows } from './startup-update.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
@@ -143,6 +144,7 @@ test('only a packaged child can feed runtime policy to the main process', async 
 });
 
 export function testDesktopPolicy(desktopFixture) {
+  testStartupWindows(desktopFixture);
   test('a signed minimum on a disk image explains Applications and still allows Later', async t => {
     const f = await desktopFixture(t, 'darwin', false, 'silent', {}, 'en-US', {
       location: 'volume', runtimeConfig: { minAppVersion: '0.1.4' }, responses: ['escape'],

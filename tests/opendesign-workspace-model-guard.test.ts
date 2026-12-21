@@ -376,7 +376,7 @@ async function createTv104Fixture(t: TestContext) {
         if (body.model !== 'magi-2') return json({}, 400);
         return json({
           credits: body.duration * (body.resolution === '1080p' ? 800 : 500),
-          exact: !state.estimateRange, is_estimate: true,
+          exact: !state.estimateRange, is_estimate: true, range: state.estimateRange,
         }, state.estimateStatus);
       }
       if (wsHeader !== 'ws_free') return json({}, 403);

@@ -23,6 +23,16 @@ export function baselineInfo(filename) {
   return { version, displayName };
 }
 
+export function windowsInstalledVersion({ ProductVersion, FileVersion }) {
+  // electron-builder pads ProductVersion with a zero revision. Only FileVersion
+  // distinguishes 0.1.4-test.2 from 0.1.4, so require both resources to agree.
+  const normalize = value => value.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1');
+  const product = normalize(ProductVersion);
+  const file = normalize(FileVersion);
+  if (product !== file) assert.equal(product, file.split('-')[0]);
+  return file;
+}
+
 export const hasRestartNotice = previous => compareVersions(previous, '0.1.3') >= 0;
 
 export async function waitForUpgradeExit(child, timeout) {

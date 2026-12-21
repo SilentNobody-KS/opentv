@@ -395,103 +395,31 @@
   text-align: center;
 }
 
-/* Sample buttons provide their own hover and keyboard focus states. */
-.adp-composer-card:has(.adp-samples)::before {
-  content: none;
-}
-
-.adp-composer-card:has(.adp-samples):focus-within {
-  border-color: var(--otv-border);
-  box-shadow: none;
-}
-
-.adp-samples {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--od-space-8);
-  padding-top: var(--od-space-4);
-}
-
-.adp-sample {
-  position: relative;
+.adp-video-preview {
   display: flex;
   align-items: center;
   gap: var(--od-space-12);
-  min-width: 0;
   padding: var(--od-space-8);
-  border: 1px solid var(--otv-border-subtle);
-  border-radius: var(--od-radius-lg);
-  background: var(--otv-surface-1);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--od-duration-fast) var(--od-ease-out),
-    border-color var(--od-duration-fast) var(--od-ease-out);
-}
-
-.adp-sample:hover {
-  background: var(--otv-nav-hover);
-  border-color: var(--otv-border);
-}
-
-.adp-sample[aria-pressed='true'] {
-  background: var(--otv-nav-selected);
-  border-color: var(--otv-border);
-}
-
-.adp-sample:focus-visible {
-  outline: 1px solid var(--otv-focus);
-  outline-offset: var(--od-space-2);
-}
-
-.adp-sample-check {
-  flex: none;
-  color: var(--od-strong);
-}
-
-/* Keep the text width stable when the selection moves. */
-.adp-sample[aria-pressed='false'] .adp-sample-check {
-  visibility: hidden;
-}
-
-.adp-sample-thumb {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 44px;
-  height: 58px;
+  border: 1px solid var(--od-border);
   border-radius: var(--od-radius-md);
-  background: var(--od-hover);
-  color: var(--od-dim);
+  font-size: var(--od-text-sm);
+}
+
+.adp-video-preview img {
+  width: 88px;
+  height: 54px;
   object-fit: cover;
+  border-radius: var(--od-radius-sm);
 }
 
-.adp-sample-info {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: var(--od-space-4);
-  min-width: 0;
+.adp-video-preview strong {
+  overflow-wrap: anywhere;
 }
 
-.adp-sample-name {
-  overflow: hidden;
-  color: var(--od-strong);
-  font-size: var(--od-text-md);
-  font-weight: var(--od-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.adp-sample-meta {
-  display: -webkit-box;
-  overflow: hidden;
+.adp-video-preview span {
+  margin-left: auto;
   color: var(--od-dim);
-  font-size: var(--od-text-xs);
-  line-height: var(--od-leading-body);
-  white-space: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  font-variant-numeric: tabular-nums;
 }
 
 .adp-drop-wrap {
@@ -591,15 +519,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--od-space-18);
-}
-
-.adp-gallery:has(.adp-starters) {
-  container-type: inline-size;
-}
-
-/* A standalone sample section follows the composer width. With history, align both grids. */
-.adp-hub-hero + .adp-gallery:has(.adp-starters) {
-  max-width: 760px;
 }
 
 .adp-gallery .otv-recent-track {
@@ -2510,8 +2429,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .adp-sugs,
-  .adp-samples {
+  .adp-sugs {
     grid-template-columns: minmax(0, 1fr);
   }
 

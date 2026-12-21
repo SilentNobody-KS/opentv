@@ -288,10 +288,14 @@ esac
   verify({ TAG_REF: verifiedTag, GITHUB_RUN_ID: '999', GITHUB_OUTPUT: join(dir, 'output') }, true);
   const body = readFileSync(join(dir, 'notes.md'), 'utf8');
   assert.match(body, /<!-- opentv-upgrade candidate=123 attempt=1 baseline=456 /);
-  const manifest = {
-    tag: 'v0.1.4', channel: 'stable', version: '0.1.4',
-    files: [{ name: sums, sha256: await sha256(join(dir, 'assets', sums)) }],
-  };
+  const assetsDir = join(dir, 'assets');
+  const names = [sums, ...readdirSync(assetsDir).filter(name => name !== sums)];
+  const manifest = plan({
+    tag_name: 'v0.1.4', draft: false, prerelease: false, published_at: date,
+    assets: await Promise.all(names.map(async name => ({
+      name, size: readFileSync(join(assetsDir, name)).length, digest: 'sha256:' + await sha256(join(assetsDir, name)),
+    }))),
+  });
   const { checkPromotion, pendingPromotion } = await import('../scripts/release/prepare-draft.ts');
   assert.match(body, /Reviewed release notes[\s\S]*v0\.1\.3\.\.v0\.1\.4[\s\S]*A tagged change \(#42\)/);
   const evidence = createHash('sha256').update(body.slice(body.indexOf('<!-- opentv-upgrade')).trim()).digest('hex');
@@ -302,7 +306,7 @@ esac
   let jobs = [windows, apple];
   const release = {
     id: 777, tag_name: manifest.tag, draft: false, prerelease: false, body,
-    assets: manifest.files.map(file => ({ name: file.name, digest: 'sha256:' + file.sha256 })),
+    assets: manifest.files.map(file => ({ name: file.name, size: file.size, digest: 'sha256:' + file.sha256 })),
   };
   const api = (path: string) => {
     if (path === 'actions/runs/123') return JSON.stringify(candidate);
@@ -319,17 +323,27 @@ esac
   promote();
   // A staged release can be edited on GitHub before full promotion.
   const [asset] = release.assets;
-  release.assets = [{ ...asset, digest: 'sha256:' + 'd'.repeat(64) }];
-  assert.throws(() => promote(), /assets/);
-  release.assets = [];
-  assert.throws(() => promote(), /assets/);
-  release.assets = [asset];
+  const retained = release.assets.filter(a => /\.(dmg|exe)$/.test(a.name));
+  assert.equal(retained.length, 3);
+  release.assets = retained;
+  promote();
+  release.assets = [...retained, asset];
+  promote();
+  for (const invalid of [
+    [], ...retained.map(a => retained.filter(other => other !== a)),
+    [...retained, { ...asset, digest: 'sha256:' + 'd'.repeat(64) }],
+    [...retained, { ...asset, name: 'new.yml' }], [...retained, retained[0]],
+    [{ ...retained[0], digest: 'sha256:' + 'd'.repeat(64) }, ...retained.slice(1)],
+  ]) {
+    release.assets = invalid;
+    assert.throws(() => promote(), /assets/);
+  }
   // Editing both the release assets and the hidden comment cannot change the Actions record.
   const original = manifest.files[0].sha256;
   manifest.files[0].sha256 = 'c'.repeat(64);
-  release.assets = [{ ...asset, digest: 'sha256:' + manifest.files[0].sha256 }];
+  release.assets = [...retained, { ...asset, digest: 'sha256:' + manifest.files[0].sha256 }];
   assert.throws(() => promote(body.replace(original, manifest.files[0].sha256)), /evidence/);
-  release.assets = [asset];
+  release.assets = retained;
   manifest.files[0].sha256 = original;
   proof.expired = true;
   assert.throws(() => promote(), /evidence/);
@@ -563,6 +577,21 @@ function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1
   return { source, output, arm, intel, win, linux, options, expected, build: () => assemble(source, output, options) };
 }
 
+test('resolver source must accompany the installers and participate in release checksums', async t => {
+  const { source, output, arm, options, build } = fixture(t, false);
+  const file = join(arm.path, readdirSync(arm.path).find(name => name.endsWith('.cdx.json'))!);
+  const bom = JSON.parse(readFileSync(file, 'utf8'));
+  bom.components.push({ name: 'yt-dlp' });
+  writeFileSync(file, JSON.stringify(bom));
+  await assert.rejects(build(), /Missing resolver-sources/);
+  const resolverSources = join(arm.path, '..', '..', 'resolver-sources.tar');
+  writeFileSync(resolverSources, 'archive');
+  await assemble(source, output, { ...options, resolverSources: () => resolverSources });
+  assert.equal(readFileSync(join(output, 'resolver-sources.tar'), 'utf8'), 'archive');
+  assert.ok(readFileSync(join(output, 'SHA256SUMS.txt'), 'utf8').includes(
+    createHash('sha256').update('archive').digest('hex') + '  resolver-sources.tar'));
+});
+
 for (const prerelease of [false, true]) {
   test(`assembles a sync-compatible ${prerelease ? 'test release with Linux' : '14-asset stable release'}`, async t => {
     const { output, arm, intel, win, linux, options, expected, build } = fixture(t, prerelease);
@@ -725,8 +754,7 @@ test('workflow requires an existing tag and waits for full promotion to set Late
     windows_percentage: '${{ inputs.windows_percentage }}', require_sync: true });
   const target = parse(readFileSync(new URL('../.github/workflows/release-sync.yml', import.meta.url), 'utf8'));
   assert.equal(target.on.workflow_call.inputs.dry_run.default, true);
-  // Pass only the six secrets the sync declares, by name. Named mappings still resolve
-  // desktop-production-release secrets, which take precedence over repository copies.
+  // Pass only the six named secrets. Automatic sync runs without an environment.
   assert.notEqual(sync.secrets, 'inherit');
   const declared = Object.keys(target.on.workflow_call.secrets).sort();
   assert.deepEqual(declared, ['APPLE_TEAM_ID', 'CLOUDFLARE_R2_RELEASES_AK', 'CLOUDFLARE_R2_RELEASES_SK',

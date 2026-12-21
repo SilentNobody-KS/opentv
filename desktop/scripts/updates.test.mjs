@@ -75,7 +75,7 @@ test('the packaged provider checks stable R2 feeds and resolves both Mac blockma
   }
 });
 
-async function nsisFixture(t, signatureError = null) {
+async function nsisFixture(t, signatureError = null, downloadStatus = 200) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-nsis-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const appUpdateConfigPath = path.join(dir, 'app-update.yml');
@@ -104,7 +104,7 @@ async function nsisFixture(t, signatureError = null) {
   updater.spawnLog = async (installer, args) => { calls.push([path.basename(installer), args]); };
   // Keep the real updater, digest verification and quit handler. Substitute
   // the OS signature check, redirect downloads to loopback and capture launches.
-  const server = createServer((_req, res) => res.end(contents)).listen(0, '127.0.0.1');
+  const server = createServer((_req, res) => res.writeHead(downloadStatus).end(contents)).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
   updater.httpExecutor = Object.assign(new ElectronHttpExecutor(), {

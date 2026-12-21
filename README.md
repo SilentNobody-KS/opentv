@@ -36,6 +36,7 @@
 - 🎬 **210+ One-Click Remixable Short Drama Workflows.** Start from 210+ built-in short drama, motion comic, lip-sync ad, and A/B templates — swap cast, art style, voices, and languages in minutes.
 - 🌍 **Make One Short Drama, Monetize Globally:** 🎨 Create → 🗣️ Localize → 💰 Distribute. Produce at 1/10 cost with **MiniMax H3**, **HappyWan**, **MAGI-2**, and **Nano Banana 3**, then spin one master storyboard into EN/JA/KO/ES dubs, lip-sync & SRT — monetizing simultaneously across **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Uncapped Concurrency.** Plain local folders + native Electron desktop app. Run **100% login-free with BYOK** (`631+` models), or sign in with **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified access to frontier LLMs and multimodal models.
+- 🎥 **[Seedance 2.6 is live on OpenTV · Up to 85.7% off on desktop](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_en)** — Monthly and annual Pro, Max and Ultra plans include 7 days of Seedance 2.6 at half price. On OpenTV’s annual Ultra plan ($200/month for the first year), using all your multimodal credits during the offer can reduce the cost of 720p video by up to 85.7% compared with the official rate. [Web offers · Up to 60% off annual plans · DeepSeek with Go for $8 in your first month](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_en)
 
 <a id="workspace"></a>
 
@@ -141,6 +142,21 @@ cd opentv && npm install
 cp .env.example .env.local   # add ATLASCLOUD_API_KEY (or sign in to OpenDesign Go in Settings)
 npm run build && npm start   # open http://127.0.0.1:41730 (`npm run dev` for hot reload)
 ```
+
+Source and self-hosted installs still need FFmpeg and FFprobe. For platform links,
+OpenTV prefers its verified cache, reuses a local yt-dlp only if its SHA-256
+matches the pinned version, or downloads that executable into
+`node_modules/.cache/opentv` during `npm install` or `npm ci`. No system install
+is required. If scripts were skipped, only manifests were copied into a Docker
+build layer, or setup failed, the first platform link retries automatically.
+A read-only project uses the service user's `~/.opentv/tools` as fallback.
+The server needs access to GitHub Releases for a missing binary. For offline
+containers run `npm run postinstall` with the source present during the build
+and keep the cache in the final image. Local uploads and direct video links
+do not need yt-dlp. CI or `OPENTV_SKIP_YTDLP_DOWNLOAD=1` skips install-time
+setup only. For offline CI builds, populate the cache before going offline
+with `node --experimental-strip-types -e "import('./server/remake/resolver.ts').then(m => m.resolver.ensure())"`.
+Set `NODE_USE_ENV_PROXY=1` on supported Node versions for proxy downloads.
 
 <a id="agent-wall"></a>
 

@@ -42,7 +42,8 @@ function fixture() {
       },
     },
     providers: {
-      listModels: async () => [videoModel, { ...videoModel, id: 'opendesign:another' }],
+      listModels: async () => [{ ...videoModel, id: 'opendesign:another' }, videoModel],
+      getConfiguredModelDefaults: async () => ({ video: videoModel.id }),
       listProviders: async () => [],
       mediaCatalog: async () => () => ({ entry: videoModel }),
       resolveNodeModelBinding: async (input: Record<string, unknown>) => {
@@ -77,6 +78,9 @@ test('native planning passes sound and input counts to routing and flags edits b
 test('native model discovery shows portrait restrictions only on applicable models', async () => {
   const { native } = fixture();
   const list = await native('list_models', { modality: 'video' }) as Record<string, unknown>[];
+  assert.equal(list[0].id, videoModel.id);
+  assert.equal(list[0].isUserDefault, true);
+  assert.equal(list[1].isUserDefault, undefined);
   assert.deepEqual(list[0].portraitPolicy, {
     family: 'seedance', input: 'realistic-face', trustedTextToImage: 'seedream-5.0', maxAgeDays: 30,
   });

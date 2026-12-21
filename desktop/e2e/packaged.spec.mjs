@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { checkLoopbackConnections, packagedChecks, sampleMemory } from './startup.mjs';
@@ -107,6 +107,87 @@ test('home drafts follow the renderer across sidecar ports', async ({ desktop })
   await next.stop();
 });
 
+for (const [state, savedDraft] of [['missing', null], ['cleared', ''], ['edited', 'Keep this draft']]) {
+  test(`upgrade after a downgrade handles the ${state} draft behind a v2 marker`, async ({ desktop }) => {
+    test.skip(process.platform !== 'linux' || candidate, 'Models the stable profile under isolated XDG directories');
+    if (desktop.env.OPENTV_PORT === '41730') desktop.env.OPENTV_PORT = '41731';
+    const current = await desktop.start();
+    if (savedDraft !== null) {
+      await current.ui('home-composer-input').fill('Original draft');
+      await current.ui('home-composer-input').fill(savedDraft);
+    }
+    await current.stop();
+    const root = desktop.env.XDG_CONFIG_HOME;
+    const file = readdirSync(root, { recursive: true }).find(name => path.basename(name) === 'renderer-port');
+    const marker = path.join(root, file);
+    expect(readFileSync(marker, 'utf8')).toBe('v2:' + new URL(current.origin).port);
+
+    // A 0.1.3 launch uses the conventional port without reading or writing the journal.
+    // Bypass migration for that launch, then restore the original marker and its time.
+    const saved = marker + '.saved';
+    renameSync(marker, saved);
+    writeFileSync(marker, 'v2:41730');
+    desktop.env.OPENTV_PORT = '41730';
+    const previous = await desktop.start();
+    expect(new URL(previous.origin).port).toBe('41730');
+    await previous.ui('home-composer-input').fill('Edited after downgrade');
+    await previous.stop();
+    renameSync(saved, marker);
+    const cache = path.join(path.dirname(marker), 'compile-cache', '0.1.3');
+    mkdirSync(cache, { recursive: true });
+    utimesSync(cache, new Date(), new Date());
+
+    desktop.env.OPENTV_PORT = '0';
+    const upgraded = await desktop.start();
+    const recovered = await upgraded.ui('home-composer-input').inputValue();
+    await upgraded.ui('home-composer-input').fill('');
+    await upgraded.stop();
+    const next = await desktop.start();
+    await expect(next.ui('home-composer-input')).toHaveValue('');
+    await next.stop();
+    expect(recovered).toBe(savedDraft ?? 'Edited after downgrade');
+  });
+}
+
+for (const port of ['49201', '41730']) {
+  test(`unmarked renderer storage survives ${port} → random → ${port}`, async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', 'Uses the isolated XDG profile to simulate an older install');
+    desktop.env.OPENTV_PORT = port;
+    const first = await desktop.start();
+    expect(new URL(first.origin).port).toBe(port);
+    await first.ui('home-composer-input').fill('Before upgrade');
+    const cdp = await first.page.context().newCDPSession(first.page);
+    await cdp.send('DOMStorage.setDOMStorageItem', {
+      storageId: { securityOrigin: first.origin, isLocalStorage: true }, key: 'test.preference', value: 'original',
+    });
+    await first.stop();
+    const root = desktop.env.XDG_CONFIG_HOME;
+    const markers = readdirSync(root, { recursive: true }).filter(file => path.basename(file) === 'renderer-port');
+    expect(markers).toHaveLength(1);
+    unlinkSync(path.join(root, markers[0]));
+
+    desktop.env.OPENTV_PORT = '0';
+    const next = await desktop.start();
+    expect(next.origin).not.toBe(first.origin);
+    const read = async session => {
+      const client = await session.page.context().newCDPSession(session.page);
+      const { entries } = await client.send('DOMStorage.getDOMStorageItems', {
+        storageId: { securityOrigin: session.origin, isLocalStorage: true },
+      });
+      return [await session.ui('home-composer-input').inputValue(), new Map(entries).get('test.preference')];
+    };
+    const migrated = await read(next);
+    await next.stop();
+
+    desktop.env.OPENTV_PORT = port;
+    const back = await desktop.start();
+    expect(back.origin).toBe(first.origin);
+    const returned = await read(back);
+    await back.stop();
+    expect([migrated, returned]).toEqual([['Before upgrade', 'original'], ['Before upgrade', 'original']]);
+  });
+}
+
 test('manual HTTP setup explains session lifetime and the persistent transport', async ({ desktop }) => {
   const { page, origin, ui, stop, runtime } = await desktop.start();
   await page.goto(origin + '/mcp-hub');
@@ -154,5 +235,24 @@ test('startup MCP failures identify the host and allow a sync retry with no conn
   const entry = JSON.parse(readFileSync(configFile, 'utf8')).mcpServers.opentv;
   expect(entry.url).toBe(origin + '/mcp');
   expect(entry.headers?.Authorization === 'Bearer ' + runtime.mcpToken).toBe(true);
+  await stop();
+});
+
+test('MCP settings copy authenticated HTTP configuration without rendering credentials', async ({ desktop }) => {
+  const { page, origin, stop } = await desktop.start();
+  await page.goto(origin + '/settings/mcp');
+  const row = page.locator('.otv-sc-row').filter({ hasText: 'Streamable HTTP Endpoint' });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copiedConfig = value; } } });
+  });
+  await row.locator('button').click();
+  expect(await page.evaluate(() => {
+    if (!window.copiedConfig?.startsWith('{')) return false;
+    const entry = JSON.parse(window.copiedConfig).mcpServers.opentv;
+    return entry.url === location.origin + '/mcp' && /^Bearer [\w-]+$/.test(entry.headers?.Authorization);
+  })).toBe(true);
+  await page.getByRole('tab', { name: /ChatGPT/ }).click();
+  expect(await page.evaluate(() => !document.body.innerText.includes(
+    JSON.parse(window.copiedConfig).mcpServers.opentv.headers.Authorization.slice(7)))).toBe(true);
   await stop();
 });

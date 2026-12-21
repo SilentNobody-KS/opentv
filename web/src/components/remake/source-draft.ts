@@ -1,28 +1,26 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Preferences } from '../../store/preferences.ts';
 
-export type SourceTab = 'link' | 'story' | 'sample' | 'upload';
+export type SourceTab = 'link' | 'story' | 'upload';
 
 interface SourceDraft {
   sourceTab: SourceTab;
   videoUrl: string;
   storyTitle: string;
   storyText: string;
-  sampleId: string;
 }
 
 function readDraft(preferences: Preferences, key: string | undefined): SourceDraft {
   let saved: Partial<SourceDraft> | null = null;
   try {
     if (key) saved = JSON.parse(preferences.get(key) ?? 'null');
-  } catch { /* Storage can be disabled or contain an invalid draft. */ }
+  } catch { /* fail-open: Storage can be disabled or contain an invalid draft. */ }
   const tab = saved?.sourceTab;
   return {
-    sourceTab: tab === 'story' || tab === 'sample' || tab === 'upload' ? tab : 'link',
+    sourceTab: tab === 'story' || tab === 'upload' ? tab : 'link',
     videoUrl: typeof saved?.videoUrl === 'string' ? saved.videoUrl : '',
     storyTitle: typeof saved?.storyTitle === 'string' ? saved.storyTitle : '',
     storyText: typeof saved?.storyText === 'string' ? saved.storyText : '',
-    sampleId: typeof saved?.sampleId === 'string' ? saved.sampleId : '',
   };
 }
 
@@ -45,7 +43,7 @@ export function sourceDraftStore(preferences: Preferences, scope: string, persis
     scopes.set(slot, store);
     store.subscribe(value => {
       try { if (key) preferences.set(key, JSON.stringify(value)); }
-      catch { /* Keep the in-memory draft when storage is full. */ }
+      catch { /* fail-open: Keep the in-memory draft when storage is full. */ }
     });
   }
   return store;
@@ -62,9 +60,6 @@ export function clearSourceDraft(store: StoreApi<SourceDraft>, submitted: Source
       if (current.storyTitle === submitted.storyTitle && current.storyText === submitted.storyText) {
         store.setState({ storyTitle: '', storyText: '' });
       }
-      break;
-    case 'sample':
-      if (current.sampleId === submitted.sampleId) store.setState({ sampleId: '' });
       break;
   }
 }

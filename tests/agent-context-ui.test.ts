@@ -252,10 +252,10 @@ test('OPEND-7245: node and workflow toasts localize a 403 plan rejection in both
   const { store, api, ApiError } = await loadUi(t);
   const canvas = { ...canvasFixture(), nodes: [{ id: 'shot', type: 'video', data: { prompt: 'Rain' } }] };
   const messages: string[] = [];
-  store.setState({
-    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': canvas },
-    pushToast: (message: string) => messages.push(message),
-  });
+  Object.assign(window, { __OPENTV_DESKTOP__: { canvasDrafts: async () => ({}) } });
+  store.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': canvas },
+    projects: [{ id: 'p', rootDir: '/films' }], accountStatus: { signedIn: false },
+    pushToast: (message: string) => messages.push(message) });
   api.saveCanvas = async (_: string, doc: unknown) => doc;
   api.runNode = api.runWorkflow = async () => {
     throw new ApiError('HTTP 403: {"error":"raw upstream body"}', 403, { billing: { code: 'tier_limit_exceeded' } });

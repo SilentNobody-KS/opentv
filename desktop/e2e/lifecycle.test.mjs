@@ -122,6 +122,20 @@ test('Windows driver handles empty hives, synchronous NSIS results and staged in
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
+test('Windows upgrade distinguishes the installed baseline, candidate and prerelease', async () => {
+  const { windowsInstalledVersion } = await import('./upgrade-driver.mjs');
+  const read = (ProductVersion, FileVersion) => windowsInstalledVersion({ ProductVersion, FileVersion });
+  assert.equal(read('0.1.3.0', '0.1.3'), '0.1.3');
+  assert.equal(read('0.1.4.0', '0.1.4'), '0.1.4');
+  assert.equal(read('0.1.4.0', '0.1.4-test.2'), '0.1.4-test.2');
+  assert.equal(read('1.2.0', '1.2.0.0'), '1.2.0');
+  assert.equal(read('1.2.0.0', '1.2.0-test.0'), '1.2.0-test.0');
+  assert.throws(() => read('0.1.3.0', '0.1.4'));
+  assert.throws(() => read('0.1.4.1', '0.1.4'));
+  assert.throws(() => read('0.1.4.0.0', '0.1.4'));
+  assert.throws(() => read('0.1.4-test.2', '0.1.4'));
+});
+
 test('installed upgrade uses Chromium for both launches and never needs a main-process debugger', async () => {
   const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /_electron|app\.evaluate|firstWindow|--inspect/);
@@ -365,8 +379,9 @@ test('Windows standard OK uses the language-independent Win32 IDOK instead of th
   const script = await readFile(new URL('./upgrade-dialog.ps1', import.meta.url), 'utf8');
   const action = script.slice(script.indexOf('$action ='), script.indexOf('while ('));
   assert.match(action, /if \(\$Button -eq 'OK'\) \{\s*\$property::new\(\$element::AutomationIdProperty, '1'\)\s*\} else \{\s*\$property::new\(\$element::NameProperty, \$Button\)/);
+  assert.match(action, /AutomationIdProperty, 'CommandButton_1'[\s\S]*ClassNameProperty, 'CCPushButton'[\s\S]*IsEnabledProperty, \$true/);
   assert.match(action, /ControlTypeProperty, .*::Button[\s\S]+IsEnabledProperty, \$true/);
-  assert.equal(action.match(/NameProperty/g)?.length, 1);
+  assert.equal(action.match(/::NameProperty/g)?.length, 1);
 });
 
 test('Mac notice must name the exact target in the title, even if the body mentions it', async () => {
@@ -388,8 +403,8 @@ test('Mac notice must name the exact target in the title, even if the body menti
   }
 });
 
-for (const [button, caption] of [['Later', 'Later'], ['OK', '确定']]) {
-  test('Windows invokes the owned native dialog button labeled ' + caption, {
+for (const [button, caption] of [['Later', 'Later'], ['OK', '确定'], ['OK', 'TaskDialog']]) {
+  test('Windows invokes the owned native dialog button for ' + caption, {
     skip: process.platform !== 'win32' && 'Win32 dialog required',
   }, async t => {
     const { chooseDialog } = await import('./upgrade-driver.mjs');
@@ -522,4 +537,53 @@ test('Mac lifecycle installs use unique directories in the disposable user Appli
   assert.notEqual(first, second);
   assert.ok(first.startsWith(join(home, 'Applications', 'otv-')));
   assert.ok(second.startsWith(join(home, 'Applications', 'otv-')));
+});
+
+test('native upgrade handoff requires persisted opt-out, including legacy single-switch profiles', async () => {
+  const { verifyConsent } = await import('../scripts/smoke-telemetry.mjs');
+  verifyConsent({ telemetryEnabled: false });
+  for (const settings of [{}, { telemetryEnabled: true }, { telemetryEnabled: false, diagnosticsEnabled: true }]) {
+    assert.throws(() => verifyConsent(settings));
+  }
+});
+
+test('desktop smoke launches suppress both reporters across subprocess and native restarts', async t => {
+  const { telemetryEnv, telemetryOff } = await import('../scripts/smoke-telemetry.mjs');
+  const { buildExternalAgentEnv } = await import('../../server/agents/environment.ts');
+  const { OpenTvTrackingClient } = await import('../../server/tracking.ts');
+  const { createReporter } = await import('../src/sentry.ts');
+  const { startMockCollector } = await import('../../tests/helpers/tracking-collector.ts');
+  const collector = await startMockCollector();
+  t.after(() => collector.close());
+  for (const [label, env, settings, expected] of [
+    ['positive control', {}, {}, 1],
+    ['direct launch', telemetryEnv, {}, 0],
+    ['filtered MCP environment', buildExternalAgentEnv(telemetryEnv), {}, 0],
+    ['native restart', {}, telemetryOff, 0],
+    ['legacy profile', {}, { telemetryEnabled: false }, 0],
+  ]) {
+    const dir = await workspace(t);
+    const configFilePath = join(dir, 'config.json');
+    await writeFile(configFilePath, JSON.stringify({ settings }));
+    const tracker = new OpenTvTrackingClient({
+      env, configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+      readMachineId: () => null,
+    });
+    const sessions = [];
+    const reporter = createReporter({
+      dir, ids: {}, version: '0.1.3', channel: 'stable', dsn: 'https://test@localhost/1',
+      allowed: () => tracker.isDiagnosticsActive(), hasDump: () => false,
+      transport: async (_, init) => {
+        sessions.push(JSON.parse(init.body.split('\n')[1]).type);
+        return new Response('ok');
+      },
+    });
+    reporter.sync();
+    tracker.capture('desktop_launch_finished', { surface: 'desktop' });
+    await reporter.flush();
+    await tracker.shutdown();
+    assert.equal(collector.events.length, expected, label);
+    assert.deepEqual(sessions, expected ? ['session'] : [], label);
+    collector.reset();
+  }
 });

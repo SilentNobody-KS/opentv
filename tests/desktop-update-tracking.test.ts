@@ -62,6 +62,7 @@ it('sends only bounded desktop update facts and consumes an install marker once 
     outcome: 'failure', error_category: 'other', debug: '/Users/alice https://invalid.test?private' } as const;
   report(unsafe);
   report({ type: 'check_finished', trigger: 'manual', metadata_only: false, outcome: 'failure', error_category: 'network', target: unsafe.debug });
+  report({ type: 'install_skipped', mode: 'startup', reason: 'already_attempted', target });
   await flush();
 
   const events = collector.events;
@@ -70,7 +71,7 @@ it('sends only bounded desktop update facts and consumes an install marker once 
     'element_viewed', 'element_clicked', 'desktop_update_install_started', 'desktop_update_install_finished',
     'desktop_update_install_started', 'desktop_update_install_finished',
     'desktop_update_install_started', 'desktop_update_install_finished',
-    'desktop_update_prompt_failed', 'desktop_update_check_finished',
+    'desktop_update_prompt_failed', 'desktop_update_check_finished', 'desktop_update_install_skipped',
   ]);
   const props = events.map(e => e.properties!);
   for (const p of props) {
@@ -108,6 +109,9 @@ it('sends only bounded desktop update facts and consumes an install marker once 
   assert.equal(props[10].target_version, target);
   assert.equal(props[11].target_version, 'unknown');
   assert.equal(props[12].target_version, 'unknown');
+  assert.equal(props[13].install_mode, 'startup');
+  assert.equal(props[13].reason, 'already_attempted');
+  assert.equal(props[13].target_version, target);
   assert.doesNotMatch(JSON.stringify(events), /alice|private|invalid\.test/);
 
   collector.reset();

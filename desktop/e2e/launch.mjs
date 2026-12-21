@@ -17,7 +17,7 @@ export async function shellRuntime(executable, dir) {
 }
 
 // Installed clients disable the Node inspector. Attach only to Chromium.
-export async function launchPackaged({ executablePath, args, env, timeout, chromiumSandbox = true }) {
+export async function launchPackaged({ executablePath, args, env, timeout, chromiumSandbox = true, updateSplash = false }) {
   const child = spawn(executablePath, [
     ...(process.platform === 'win32' ? ['--enable-logging=stderr'] : []),
     ...(chromiumSandbox ? [] : ['--no-sandbox']),
@@ -57,10 +57,11 @@ export async function launchPackaged({ executablePath, args, env, timeout, chrom
     await until(async () => {
       const response = await fetch(targets, { redirect: 'error', signal: AbortSignal.timeout(3000) });
       const pages = await response.json();
-      if (!pages.some(p => p.type === 'page' && p.url.startsWith('http://127.0.0.1:'))) {
+      const prefix = updateSplash ? 'data:text/html' : 'http://127.0.0.1:';
+      if (!pages.some(p => p.type === 'page' && p.url.startsWith(prefix))) {
         throw new Error('Waiting for the local workspace target');
       }
-    }, 60_000);
+    }, updateSplash ? 10_000 : 60_000);
     browser = await chromium.connectOverCDP(endpoint, { isLocal: true, timeout: 30_000 });
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 60_000 });

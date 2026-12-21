@@ -1,3 +1,4 @@
+import { getInteractiveShareCopy } from '@/i18n/interactive-share';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -24,16 +25,19 @@ import RiLayoutGridLine from 'open-design-ui/icons/layout-grid-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiSaveLine from 'open-design-ui/icons/save-line';
+import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import RiSparklingLine from 'open-design-ui/icons/sparkling-line';
 import RiUploadLine from 'open-design-ui/icons/upload-line';
 import RiVideoAddLine from 'open-design-ui/icons/video-add-line';
 import { getStoryNodeProductionStage } from '@shared/interactive-engine';
 import { INTERACTIVE_TEMPLATES } from '@shared/interactive-templates';
 import { validateInteractiveStory } from '@shared/interactive-validator';
+import type { InteractiveShareStatusResponse } from '@shared/interactive-share';
 import type {
   InteractiveExportOptions, InteractiveStoryDocument, InteractiveStorySummary, InteractiveTemplateMeta,
   MediaSwapReport, PlaySessionState, SimulationResult, StoryNodeGenerateRequest, StoryVariableMap, ValidationReport,
 } from '@shared/interactive-types';
+import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { interactiveApi, InteractiveExportBlockedError } from '@/api/interactive';
 import { PortalContainer } from '@/productRoot';
 import { buildWorkspacePath } from '@/router/paths';
@@ -41,6 +45,7 @@ import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { InteractivePlayer, type InteractivePlayerHandle } from './InteractivePlayer';
 import { InteractiveDebuggerPanel } from './InteractiveDebuggerPanel';
+import { ExportIssuesDialog, InteractiveShareModal } from './InteractiveShareModal';
 import { ScriptImport } from './InteractiveHubView';
 import { StoryGraphCanvas } from './StoryGraphCanvas';
 import { StoryNodeInspector } from './StoryNodeInspector';
@@ -57,55 +62,8 @@ export interface InteractiveStudioViewProps {
 type Mode = 'edit' | 'split' | 'play';
 type Story = InteractiveStoryDocument;
 type Format = InteractiveExportOptions['format'];
-const row: CSSProperties = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--od-space-8)' };
 const stack: CSSProperties = { display: 'grid', gap: 'var(--od-space-12)', alignContent: 'start' };
 const scroll: CSSProperties = { minHeight: 0, minWidth: 0, overflow: 'auto' };
-
-function ExportIssues({ report, zh, onFocus, onRetry, onClose }: {
-  report: ValidationReport;
-  zh: boolean;
-  onFocus: (nodeId?: string) => void;
-  onRetry: () => void;
-  onClose: () => void;
-}) {
-  const { studio } = getInteractiveStudioCopy(zh);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [allow, setAllow] = useState(false);
-  const errors = report.issues.filter(issue => issue.severity === 'error');
-  const hasPlaceholderIssue = errors.some(issue => issue.code === 'unconfirmed_placeholder');
-  const canAllowPlaceholders = !report.budgetExceeded && hasPlaceholderIssue
-    && errors.every(issue => issue.code === 'unconfirmed_placeholder');
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-  return (
-    <dialog ref={dialog} className="otv-ig-export-dialog" data-testid="interactive-export-blocked" onCancel={onClose}
-      style={{ background: 'var(--otv-surface-1)', color: 'var(--otv-text-1)', width: 'min(560px, 90vw)',
-        maxHeight: '80dvh', overflow: 'auto', border: '1px solid var(--otv-border)', borderRadius: 'var(--otv-radius-lg)' }}>
-      <div style={stack}>
-        <h2>{studio.resolveIssues}</h2>
-        {report.budgetExceeded && <p>{studio.budgetExceeded}</p>}
-        {report.issues.map(issue => (
-          <div key={issue.id}>
-            <strong>{issue.message}</strong>
-            <p>{issue.fixHint}</p>
-            <Button size="sm" variant="outline" onClick={() => onFocus(issue.nodeId)}>{studio.locate}</Button>
-          </div>
-        ))}
-        {canAllowPlaceholders && (
-          <label><input type="checkbox" data-testid="interactive-allow-placeholders" checked={allow}
-            onChange={event => setAllow(event.target.checked)} /> {studio.allowPlaceholders}</label>
-        )}
-        <div style={row}>
-          {canAllowPlaceholders && <Button disabled={!allow} onClick={onRetry}>{studio.exportAgain}</Button>}
-          <Button variant="secondary" onClick={onClose}>{studio.cancel}</Button>
-        </div>
-      </div>
-    </dialog>
-  );
-}
 
 export function InteractiveStudioView(props: InteractiveStudioViewProps) {
   const [params] = useSearchParams();
@@ -117,7 +75,9 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { studio, locale, isZh: zh } = getInteractiveStudioCopy(useAppStore(state => state.locale));
+  const shareCopy = getInteractiveShareCopy(locale);
   const activeCanvasId = useAppStore(state => state.activeCanvasId);
+  const standalone = useAppStore(state => state.standalone);
   const projectAssets = useAppStore(state => state.projectAssets[projectId]);
   const refreshProjectAssets = useAppStore(state => state.refreshProjectAssets);
   const openCanvas = useAppStore(state => state.openCanvas);
@@ -155,6 +115,8 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const [blocked, setBlocked] = useState<{ format: Format; report: ValidationReport }>();
   const [showScript, setShowScript] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [shareStatus, setShareStatus] = useState<InteractiveShareStatusResponse | null>(null);
   const latest = useRef<Story | null>(null);
   const mounted = useRef(true);
   const generationAbort = useRef<AbortController | null>(null);
@@ -219,6 +181,18 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   }, [projectId, refreshProjectAssets]);
 
   useEffect(() => {
+    if (!standalone || !story?.id) { setShareStatus(null); return; }
+    let cancelled = false;
+    interactiveApi.getShareStatus(projectId, story.id).then(res => {
+      if (!cancelled) setShareStatus(res);
+    }).catch(() => {
+      // fail-open: passive share status badge is optional on studio open.
+      if (!cancelled) setShareStatus(null);
+    });
+    return () => { cancelled = true; };
+  }, [projectId, story?.id, standalone]);
+
+  useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -250,6 +224,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   function edit(next: Story) {
     if (busy) return;
     apply(next);
+    setShareStatus(previous => (previous?.active?.status === 'published' ? { ...previous, freshness: 'outdated' } : previous));
     setSaving('pending');
     const key = `interactive:${projectId}:${next.id}`;
     saves.enqueue(key, async () => {
@@ -404,9 +379,11 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
     if (input.mode === 'canvas') {
       trackUiClick('interactive', 'import_canvas', { work_id: projectId, trigger: 'studio' });
     } else {
+      const trackedTemplateId = input.templateId ? normalizeTrackingTemplateId(input.templateId, true) : undefined;
       trackUiClick('interactive', 'create_story', {
         work_id: projectId,
         option_value: input.mode,
+        ...(trackedTemplateId ? { template_id: trackedTemplateId } : {}),
         trigger: 'studio',
       });
     }
@@ -526,6 +503,11 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const fixTiming = (id: string) => run(async () => {
     if (story) apply((await interactiveApi.fixNodeTiming(projectId, story.id, id)).story);
   });
+  const exportItems = (['html', 'zip'] as const).map(format => (
+    <DropdownItem key={format} icon={<RiDownloadLine size={14} />} data-testid={`studio-export-${format}`} onClick={() => exportFilm(format)}>
+      {format === 'html' ? studio.exportHtml : studio.exportZip}
+    </DropdownItem>
+  ));
   const graph = story && <StoryGraphCanvas story={story} locale={locale} validation={validation}
     selectedNodeId={selected} activePlayNodeId={mode === 'split' ? session?.currentNodeId : undefined}
     onProduceNode={openNodeProduction} generatingNodeId={generatingNodeId}
@@ -662,30 +644,32 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
                 </DropdownContent>
               </Dropdown>
             </>}
-            <Dropdown>
-              <DropdownTrigger render={
-                <Button size="sm" variant="primary" icon={<RiDownloadLine size={14} />} disabled={busy}>
-                  {studio.export}
-                  <RiArrowDownSLine size={13} aria-hidden="true" />
-                </Button>
-              } />
-              <DropdownContent container={portalContainer} placement="bottom-end" positionerClassName="otv-od-positioner">
-                <DropdownItem icon={<RiDownloadLine size={14} />} data-testid="studio-export-html"
-                  onClick={() => exportFilm('html')}>
-                  {studio.exportHtml}
-                </DropdownItem>
-                <DropdownItem icon={<RiDownloadLine size={14} />} data-testid="studio-export-zip"
-                  onClick={() => exportFilm('zip')}>
-                  {studio.exportZip}
-                </DropdownItem>
-              </DropdownContent>
-            </Dropdown>
+            {standalone ? (
+              <Button size="sm" variant="primary" icon={<RiShareForwardLine size={14} />} disabled={busy} data-testid="studio-share"
+                onClick={() => { trackUiClick('interactive', 'share_story', { work_id: projectId, option_value: 'open' }); setShowShare(true); }}>
+                {shareStatus?.active?.status === 'published' && (shareStatus.freshness === 'outdated' || saving !== 'saved') && <Badge dot variant="warning" />}
+                {shareCopy.button}
+              </Button>
+            ) : (
+              <Dropdown>
+                <DropdownTrigger render={
+                  <Button size="sm" variant="primary" icon={<RiDownloadLine size={14} />} disabled={busy}>
+                    {studio.export}
+                    <RiArrowDownSLine size={13} aria-hidden="true" />
+                  </Button>
+                } />
+                <DropdownContent container={portalContainer} placement="bottom-end" positionerClassName="otv-od-positioner">
+                  {exportItems}
+                </DropdownContent>
+              </Dropdown>
+            )}
             <Dropdown>
               <DropdownTrigger render={
                 <IconButton size="sm" variant="ghost" disabled={busy} icon={<RiMoreLine size={16} />}
                   aria-label={studio.moreActions} />
               } />
               <DropdownContent container={portalContainer} placement="bottom-end" positionerClassName="otv-od-positioner">
+                {standalone && <>{exportItems}<DropdownSeparator /></>}
                 <DropdownItem icon={<RiAspectRatioLine size={14} />} data-testid="studio-aspect"
                   shortcut={story.aspectRatio}
                   onClick={() => edit({ ...story, aspectRatio: story.aspectRatio === '16:9' ? '9:16' : '16:9' })}>
@@ -774,10 +758,34 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
             </div>
           </div>
         ) : (
-          <InteractivePlayer story={story} mode="player" locale={locale} onExit={() => switchMode('edit')} />
+          <InteractivePlayer
+            story={story}
+            mode="player"
+            locale={locale}
+            onExit={() => switchMode('edit')}
+            {...(standalone ? { onShare: () => {
+              trackUiClick('interactive', 'share_story', { work_id: projectId, option_value: 'open', trigger: 'ending' });
+              setShowShare(true);
+            } } : {})}
+          />
         )}
-        {blocked && <ExportIssues report={blocked.report} zh={zh} onFocus={focusIssue}
+        {blocked && <ExportIssuesDialog report={blocked.report} zh={zh} onFocus={focusIssue}
           onClose={() => setBlocked(undefined)} onRetry={() => exportFilm(blocked.format, true)} />}
+        {standalone && showShare && (
+          <InteractiveShareModal
+            projectId={projectId}
+            story={story}
+            locale={locale}
+            hasUnsavedEdits={saving !== 'saved' || saves.hasUnsavedChanges(saveKey)}
+            onSaveBeforeShare={async () => {
+              await saves.flush(saveKey);
+              return !saves.hasUnsavedChanges(saveKey);
+            }}
+            onFocusIssue={focusIssue}
+            onStatusChange={setShareStatus}
+            onClose={() => setShowShare(false)}
+          />
+        )}
       </>}
     </section>
   );

@@ -1,7 +1,7 @@
 import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -97,11 +97,15 @@ esac
     const checkout = job.steps.find((s: Step) => s.uses?.startsWith('actions/checkout@'));
     if (job === install.baseline) assert.match(checkout.with['fetch-depth'], /ref_type == 'tag' && '0'/);
     else assert.equal(checkout.with['fetch-depth'], 0);
+    const cwd = mkdtempSync(join(dir, 'sparse-'));
+    for (const path of checkout.with['sparse-checkout'].trim().split('\n')) {
+      cpSync(path, join(cwd, path), { recursive: true });
+    }
     const gate = job.steps.find((s: Step) => s.run?.includes('git merge-base'));
     assert.equal(gate.env.GH_TOKEN, '${{ github.token }}');
     assert.ok(job.steps.indexOf(gate) > job.steps.indexOf(checkout));
     const check = (env: NodeJS.ProcessEnv) => spawnSync('bash', ['-eo', 'pipefail', '-c', gate.run], {
-      env: { PATH: dir + ':' + dirname(process.execPath) + ':/usr/bin:/bin', ANCESTOR: 'true', GITHUB_REF_PROTECTED: 'false', GITHUB_SHA: sha, GITHUB_REPOSITORY: 'owner/repo',
+      cwd, env: { PATH: dir + ':' + dirname(process.execPath) + ':/usr/bin:/bin', ANCESTOR: 'true', GITHUB_REF_PROTECTED: 'false', GITHUB_SHA: sha, GITHUB_REPOSITORY: 'owner/repo',
         GITHUB_REF: 'refs/tags/v0.1.4', GITHUB_REF_NAME: 'v0.1.4', GITHUB_OUTPUT: join(dir, 'output'),
         SIGNING_READY: 'true', REQUESTED_TAG: 'v0.1.4', CANDIDATE_CHANNEL: 'stable', ...env },
     });
@@ -162,9 +166,10 @@ test('each platform injects the tag into eleven manifests before building and re
     assert.equal(job.needs, 'validate');
     assert.match(job.environment, /windows-signing/);
     assert.match(job.environment, /macos-signing/);
-    const inject = job.steps.findIndex((s: Step) => s.run?.includes('sync-versions.ts "$GITHUB_REF_NAME"'));
+    const inject = job.steps.findIndex((s: Step) => s.run?.includes('sync-versions.ts "$RELEASE_TAG"'));
     assert.ok(inject >= 0 && inject < job.steps.findIndex((s: { name: string }) => s.name === 'Build application'));
-    assert.equal(job.steps[inject].if, "github.ref_type == 'tag'");
+    assert.equal(job.steps[inject].if, "github.ref_type == 'tag' || inputs.rehearsal_sha != ''");
+    assert.equal(job.steps[inject].env.RELEASE_TAG, '${{ inputs.rehearsal_tag || github.ref_name }}');
     const restore = job.steps.findIndex((s: Step) => s.id === 'electron_r2');
     assert.ok(restore >= 0 && restore < inject);
     assert.ok(job.steps[restore].env.ELECTRON_KEY.includes("hashFiles('desktop/package-lock.json')"));

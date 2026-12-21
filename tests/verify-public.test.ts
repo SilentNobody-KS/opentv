@@ -218,7 +218,10 @@ test('verification covers promotion and rollback before notes or delivery and ru
     assert.ok(index > verify);
     assert.match(steps[index].if, /steps.verify.outcome == 'success'/);
     if (action === 'notify') assert.match(steps[index].if, /inputs.rollback_to != ''.*steps.upload.outputs.pointers_updated == 'true'/);
-    else assert.match(steps[index].if, /env.POINTERS_ONLY != 'true'/);
+    else {
+      assert.equal(steps[index].if, "env.DRY_RUN == 'false' && env.ROLLBACK_TO == '' && steps.upload.outputs.synced == 'true' && steps.verify.outcome == 'success'");
+      assert.equal(steps[index].env.VERIFIED, '${{ steps.verify.outcome }}');
+    }
   }
 });
 

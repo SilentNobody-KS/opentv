@@ -1,3 +1,4 @@
+import { mcpConfigPreview } from '../../utils/mcpConfigPreview';
 import { OPENTV_GITHUB_REPOSITORY } from '../../utils/githubRepository';
 import { BRAND } from '@shared/brand';
 import { TelemetrySettings } from './TelemetrySettings';
@@ -151,8 +152,13 @@ export function SettingsCenter() {
   const schedule = useScopedTimeout();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeMcpClient, setActiveMcpClient] = useState<string>('claude');
-  const copyText = (text: string, id: string) => {
-    void navigator.clipboard?.writeText(text);
+  const copyText = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      pushToast(t.plugins.copyFailed, 'error');
+      return;
+    }
     setCopiedId(id);
     pushToast(isZh ? '已复制到剪贴板' : 'Copied to clipboard', 'success');
     schedule(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
@@ -906,17 +912,16 @@ export function SettingsCenter() {
                 <div className="otv-sc-row-info">
                   <div className="otv-sc-row-label">Streamable HTTP Endpoint</div>
                   <div className="otv-sc-row-desc" style={{ fontFamily: 'var(--otv-font-mono)' }}>
-                    {mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}
+                    {mcpConfig?.endpoint}
                   </div>
+                  <div className="otv-sc-row-desc">{t.plugins.privateConfig} {t.plugins.httpSession}</div>
                 </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
+                <Button type="button" variant="secondary" size="sm"
                   icon={copiedId === 'endpoint' ? <RiCheckLine size={13} aria-hidden="true" /> : <RiFileCopyLine size={13} aria-hidden="true" />}
-                  onClick={() => copyText(mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp', 'endpoint')}
+                  disabled={!selectedClient?.httpConfigText}
+                  onClick={() => selectedClient?.httpConfigText && void copyText(selectedClient.httpConfigText, 'endpoint')}
                 >
-                  <span>{isZh ? '复制' : 'Copy'}</span>
+                  <span>{t.plugins.copyConfig} · {selectedClient?.name}</span>
                 </Button>
               </div>
               <div className="otv-sc-row">
@@ -926,10 +931,7 @@ export function SettingsCenter() {
                     {mcpConfig?.stdioCommand ?? 'npm run mcp'}
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
+                <Button type="button" variant="secondary" size="sm"
                   icon={copiedId === 'stdio' ? <RiCheckLine size={13} aria-hidden="true" /> : <RiFileCopyLine size={13} aria-hidden="true" />}
                   onClick={() => copyText(mcpConfig?.stdioCommand ?? 'npm run mcp', 'stdio')}
                 >
@@ -951,10 +953,7 @@ export function SettingsCenter() {
                     </div>
                   </div>
                   {selectedClient && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
+                    <Button type="button" variant="secondary" size="sm"
                       icon={copiedId === selectedClient.id ? <RiCheckLine size={13} aria-hidden="true" /> : <RiFileCopyLine size={13} aria-hidden="true" />}
                       onClick={() => copyText(selectedClient.configText, selectedClient.id)}
                     >
@@ -980,7 +979,7 @@ export function SettingsCenter() {
                       ))}
                     </TabsList>
                   </Tabs>
-                  {selectedClient && <pre className="otv-sc-code">{selectedClient.configText}</pre>}
+                  {selectedClient && <pre className="otv-sc-code">{mcpConfigPreview(selectedClient.configText)}</pre>}
                 </div>
               </div>
             )}

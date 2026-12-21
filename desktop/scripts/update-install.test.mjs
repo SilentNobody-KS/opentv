@@ -192,6 +192,18 @@ test('each four-hour poll draws fresh jitter up to fifteen minutes either way', 
 });
 
 export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture }) {
+  test('HTTP failures during a full update download report only the network category', async t => {
+    for (const status of [404, 503]) {
+      const { updates, events, url } = await nsisFixture(t, null, status);
+      await updates.check('startup');
+      assert.equal(events.at(-1).type, 'download_finished');
+      assert.equal(events.at(-1).outcome, 'failure');
+      assert.equal(events.at(-1).error_category, 'network');
+      assert.ok(!JSON.stringify(events).includes(url));
+      assert.equal(updates.staged, undefined);
+    }
+  });
+
   test('tracking loads on first check or immediately for pending cross-version receipts', async t => {
     for (const marker of [undefined, 'pending-update.json', 'pending-update-results.json']) {
       let initialized = 0;

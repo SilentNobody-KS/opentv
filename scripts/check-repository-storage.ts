@@ -157,21 +157,20 @@ export function checkRepositoryStorage(
       );
     }
 
-    if (pointer || isLfsAttr) {
-      if (pointer) {
-        if (!isLfsAttr) {
-          errors.push(`${entry.name}: LFS pointer missing filter=lfs in .gitattributes`);
-        }
-        if (pointer.bytes > MAX_TEMPLATE_BUNDLE_BYTES) {
-          errors.push(
-            `${entry.name}: LFS file is ${(pointer.bytes / (1024 * 1024)).toFixed(2)} MiB (limit 50 MiB for Prism & R2 delivery).`,
-          );
-        }
-        lfsBytes += pointer.bytes;
-        lfsFiles += 1;
-      } else if (isLfsAttr && changed.has(entry.name) && size > MAX_ORDINARY_GIT_FILE_BYTES) {
-        errors.push(`${entry.name}: matches filter=lfs in .gitattributes but was committed as raw Git blob instead of an LFS pointer.`);
+    // An attributes-only change can break checkout of an unchanged blob of any size.
+    if (pointer) {
+      if (!isLfsAttr) {
+        errors.push(`${entry.name}: LFS pointer missing filter=lfs in .gitattributes`);
       }
+      if (pointer.bytes > MAX_TEMPLATE_BUNDLE_BYTES) {
+        errors.push(
+          `${entry.name}: LFS file is ${(pointer.bytes / (1024 * 1024)).toFixed(2)} MiB (limit 50 MiB for Prism & R2 delivery).`,
+        );
+      }
+      lfsBytes += pointer.bytes;
+      lfsFiles += 1;
+    } else if (isLfsAttr) {
+      errors.push(`${entry.name}: matches filter=lfs in .gitattributes but was committed as raw Git blob instead of an LFS pointer.`);
     }
   }
 

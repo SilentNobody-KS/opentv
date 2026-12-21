@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseWorkflowScope } from '../../shared/workflow-scope.ts';
 import { ensureNonOverlappingLayout } from '../../shared/canvas-graph.ts';
+import { rankAgentModels } from '../agents/model-catalog.ts';
 import { canvasWrites, type TurnGuard } from '../agents/turn-guard.ts';
 import { healthVersion } from '../diagnostics.ts';
 import { REPO_ROOT } from '../paths.ts';
@@ -2303,7 +2304,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     name: 'opentv_list_models',
     title: 'List Available AI Models',
     description:
-      'List curated & live models across OpenDesign, AtlasCloud, and configured BYOK providers with real credential-checked availability (`available` / `unavailableReason`), pricing, costTier, and inputContract parameter constraints. Always pick models with `available: true` (or omit `model` when adding nodes so the server binds the signed-in channel automatically).',
+      'List curated & live models across OpenDesign, AtlasCloud, and configured BYOK providers with real credential-checked availability (`available` / `unavailableReason`), pricing, costTier, and inputContract parameter constraints. Prefer the compatible `isUserDefault: true` model unless the user chose another. For a partial catalog, query a specific ID for details. Always pick models with `available: true` (or omit `model` when adding nodes so the server binds the signed-in channel automatically).',
     readOnlyHint: true,
     inputShape: {
       modality: z.enum(['text', 'image', 'video', 'audio']).optional(),
@@ -2342,15 +2343,14 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         );
       }
       if (deps.projectScope) models = models.filter(isModelAvailable);
-      models = [...models].sort(
-        (a, b) => Number(!isModelAvailable(a)) - Number(!isModelAvailable(b)),
-      );
+      const defaults = await deps.providers.getConfiguredModelDefaults();
+      const ranked = rankAgentModels(models, defaults);
       const totalCount = models.length;
       const availableCount = models.filter(isModelAvailable).length;
       const unavailableCount = totalCount - availableCount;
       const limit = typeof args.limit === 'number' ? args.limit : 60;
       return {
-        models: models.slice(0, limit).map((m) => {
+        models: ranked.slice(0, limit).map((m) => {
           const available = isModelAvailable(m);
           const unavailableReason = !available
             ? (m.unavailableReason ?? m.disabledReason ?? 'Provider credentials missing or model unavailable')

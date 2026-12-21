@@ -13,7 +13,9 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
+import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import { getInteractivePlayerCopy } from '@/i18n/interactive-player';
+import { getInteractiveShareCopy } from '@/i18n/interactive-share';
 import { createPlaySession, getSpoilerSafeTree, getStoryEdges, getVisibleChoices, restoreSave, serializeSave, stepPlaySession } from '@shared/interactive-engine';
 import type { InteractiveStoryDocument, PlayAction, PlaySessionState, StoryVariableMap } from '@shared/interactive-types';
 import { storyMediaUrl } from '@/api/interactive';
@@ -33,6 +35,7 @@ export interface InteractivePlayerProps {
   sessionKey?: string;
   onSessionChange?: (session: PlaySessionState) => void;
   onExit?: () => void;
+  onShare?: () => void;
   locale: 'zh-CN' | 'en-US';
 }
 
@@ -88,8 +91,9 @@ function useFrameClock(running: boolean, identity: string, advance: (elapsed: nu
 }
 
 const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps>(function PlayerSession(props, ref) {
-  const { story, mode, onSessionChange, onExit, locale } = props;
+  const { story, mode, onSessionChange, onExit, onShare, locale } = props;
   const copy = getInteractivePlayerCopy(locale);
+  const shareCopy = getInteractiveShareCopy(locale);
   const preferences = useAppStore(state => state.preferences);
   const [initial] = useState(() => loadPlayer(props, preferences));
   const [session, setSession] = useState(initial.session);
@@ -105,6 +109,7 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
   const [muted, setMuted] = useState(false);
   const [autoMuted, setAutoMuted] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [readyVisit, setReadyVisit] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [taps, setTaps] = useState(0);
   const tapsRef = useRef(0);
@@ -129,17 +134,45 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
   const mediaUrl = storyMediaUrl(story.projectId, node?.media.assetPath, node?.media.url) || node?.media.url;
   const audioUrl = storyMediaUrl(story.projectId, node?.media.audioPath, node?.media.audioUrl) || node?.media.audioUrl;
   const isVideo = node?.media.kind === 'video' && !!mediaUrl;
+  const clipReady = status === 'title' || !isVideo || readyVisit === visit;
   const prefetch = useMemo(() => {
-    const urls = new Set<string>();
-    if (node) for (const edge of getStoryEdges(node)) {
-      const media = story.nodes.find(item => item.id === edge.targetNodeId)?.media;
-      if (media?.kind !== 'video') continue;
-      const url = storyMediaUrl(story.projectId, media.assetPath, media.url) || media.url;
-      if (url && url !== mediaUrl) urls.add(url);
-      if (urls.size === 3) break;
+    const videos = new Set<string>();
+    const audios = new Set<string>();
+    if (!node) return { videos: [] as string[], audios: [] as string[] };
+    const addNode = (targetId: string | null | undefined, allowSelf = false) => {
+      if (!targetId || (!allowSelf && targetId === node.id)) return false;
+      const target = story.nodes.find(item => item.id === targetId)?.media;
+      if (!target) return false;
+      let added = false;
+      if (target.kind === 'video') {
+        const url = storyMediaUrl(story.projectId, target.assetPath, target.url) || target.url;
+        if (url && (allowSelf || url !== mediaUrl)) { videos.add(url); added = true; }
+      }
+      const nextAudio = storyMediaUrl(story.projectId, target.audioPath, target.audioUrl) || target.audioUrl;
+      if (nextAudio && (allowSelf || nextAudio !== audioUrl)) { audios.add(nextAudio); added = true; }
+      return added;
+    };
+    if (status === 'title') {
+      addNode(node.id, true);
+      return { videos: [...videos], audios: [...audios] };
     }
-    return [...urls];
-  }, [story, node, mediaUrl]);
+    if (!clipReady) return { videos: [] as string[], audios: [] as string[] };
+    const prioritized: string[] = [];
+    const pushId = (id?: string | null) => { if (id && id !== node.id && !prioritized.includes(id)) prioritized.push(id); };
+    pushId(node.nextNodeId);
+    const visible = getVisibleChoices(node, session.variables);
+    for (const item of visible) if (item.enabled) pushId(item.choice.targetNodeId);
+    for (const edge of getStoryEdges(node)) pushId(edge.targetNodeId);
+    for (const targetId of prioritized) {
+      addNode(targetId);
+      if (videos.size >= 4) break;
+    }
+    if (prioritized.length === 1 && videos.size < 4) {
+      const nextNode = story.nodes.find(item => item.id === prioritized[0]);
+      if (nextNode?.nextNodeId) addNode(nextNode.nextNodeId);
+    }
+    return { videos: [...videos], audios: [...audios] };
+  }, [story, node, mediaUrl, audioUrl, status, clipReady, session.variables]);
   const duration = node?.media.durationMs ?? 0;
   const trimStart = (node?.media.trimStartMs ?? 0) / 1000;
   const displayTimeMs = status === 'awaiting_choice' && tailTimeMs !== null ? Math.min(duration, Math.max(currentTimeMs, tailTimeMs)) : currentTimeMs;
@@ -377,21 +410,30 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
   useEffect(() => {
     if (!autoMuted) return;
     const restoreSound = (event: Event) => {
+      if (event.type === 'pointerdown' && (event as PointerEvent).pointerType !== 'mouse') return;
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('[data-testid="player-mute"], [data-testid="player-unmute-hint"]')) return;
       setAutoMuted(false);
       setMuted(false);
       for (const element of [video.current, audio.current]) {
-        if (element) element.muted = false;
+        if (!element) continue;
+        element.muted = false;
+        if (playing && element.paused && !element.ended) {
+          void element.play().catch(() => {
+            // fail-open: browser autoplay policy may still defer playback until explicit play tap.
+          });
+        }
       }
     };
     window.addEventListener('pointerdown', restoreSound, { capture: true });
+    window.addEventListener('click', restoreSound, { capture: true });
     window.addEventListener('keydown', restoreSound, { capture: true });
     return () => {
       window.removeEventListener('pointerdown', restoreSound, true);
+      window.removeEventListener('click', restoreSound, true);
       window.removeEventListener('keydown', restoreSound, true);
     };
-  }, [autoMuted]);
+  }, [autoMuted, playing]);
   function scrub(timeMs: number) {
     setPaused(true);
     for (const element of [video.current, audio.current]) {
@@ -456,6 +498,8 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
                 // fail-open: non-seekable streams can still play from their current position.
               }
             }}
+            onLoadedData={() => setReadyVisit(visit)}
+            onCanPlay={() => setReadyVisit(visit)}
             onTimeUpdate={event => {
               const element = event.currentTarget;
               if (!element.seeking && !element.paused) advance((element.currentTime - trimStart) * 1000);
@@ -470,7 +514,8 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
         )}
         {audioUrl && !title && !ended && <audio key={`audio-${visit}`} ref={audio} src={audioUrl}
           onLoadedMetadata={event => { event.currentTarget.currentTime = audioStartTime; }} onError={() => setMediaError(true)} />}
-        {prefetch.map(url => <video key={url} src={url} hidden muted preload="metadata" aria-hidden="true" />)}
+        {prefetch.videos.map(url => <video key={url} src={url} hidden muted preload="auto" aria-hidden="true" />)}
+        {prefetch.audios.map(url => <audio key={url} src={url} hidden muted preload="auto" aria-hidden="true" />)}
         {title && <div className="otv-ig-player-cover" style={bottomDockOverlay}>
           <h2>{story.title}</h2>
           {story.description && <p>{story.description}</p>}
@@ -489,7 +534,12 @@ const PlayerSession = forwardRef<InteractivePlayerHandle, InteractivePlayerProps
           <p>{ending?.summary ?? node.summary}</p>
           <small>{copy.explored(session.currentPath.length, percent)}</small>
           <div className="otv-ig-ending-actions" style={{ ...row, justifyContent: 'center' }}>
-            <Button size="sm" icon={<RiGitBranchLine />} data-testid="player-ending-tree" onClick={() => setTree(true)}>
+            {onShare && (
+              <Button size="sm" variant="primary" icon={<RiShareForwardLine />} data-testid="player-ending-share" onClick={onShare}>
+                {shareCopy.shareFromEnding}
+              </Button>
+            )}
+            <Button size="sm" variant={onShare ? 'secondary' : 'primary'} icon={<RiGitBranchLine />} data-testid="player-ending-tree" onClick={() => setTree(true)}>
               {copy.exploreBranch}
             </Button>
             {rewindButton}

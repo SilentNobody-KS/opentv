@@ -91,6 +91,7 @@ test('the native agent receives directing guidance only for adaptations and can 
     async getAgentSessionIdentity() { return undefined; },
     async getAccountStatus() { return { signedIn: false, mode: "byok" }; },
     async getUserSettings() { return { permissionMode: 'auto' }; },
+    async getConfiguredModelDefaults() { return { video: short.id }; },
     async listModels() { return [{ ...short, modality: 'video', available: true, supportsAudioOutput: true }]; },
     async generateText(input: { messages: { role: string; content: string }[] }) {
       const last = input.messages.at(-1)!;
@@ -110,6 +111,8 @@ test('the native agent receives directing guidance only for adaptations and can 
   const sop = loadCreativeSopBundle();
   assert.ok(prompts[0].includes(sop.screenwritingSop) && prompts[0].includes(sop.directorSop));
   assert.ok(!prompts[1].includes(sop.screenwritingSop));
-  assert.deepEqual(JSON.parse(capabilityReply)[0].durations, [5, 2, 4, 3]);
-  assert.equal(JSON.parse(capabilityReply)[0].supportsAudioOutput, true);
+  const [model] = JSON.parse(capabilityReply);
+  assert.equal(model.isUserDefault, true);
+  assert.deepEqual(model.durations, [5, 2, 4, 3]);
+  assert.equal(model.supportsAudioOutput, true);
 });

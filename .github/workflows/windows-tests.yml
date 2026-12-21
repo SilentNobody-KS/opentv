@@ -40,7 +40,7 @@ jobs:
             'tests/agent-*.test.ts' 'tests/pi-*.test.ts' 'tests/project-*.test.ts' \
             'tests/media-*.test.ts' 'tests/ffmpeg-*.test.ts' tests/unit.test.ts \
             tests/desktop-credentials.test.ts tests/atomic-rename.test.ts tests/concurrent-node-write.test.ts tests/desktop-watchdog.test.ts \
-            tests/desktop-tools.test.ts tests/media-processes.test.ts \
+            tests/desktop-tools.test.ts tests/http-shutdown.test.ts tests/media-processes.test.ts \
             tests/opend-7133-asset-processes.test.ts tests/opend-7136-media-recovery.test.ts \
             .github/scripts/check-harness.sh tests/check-harness.test.ts \
             .github/workflows/pr-desktop-preview.yml .github/scripts/desktop-preview.ts \
@@ -122,7 +122,7 @@ jobs:
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=tap "--test-reporter-destination=$env:RUNNER_TEMP/test-results/server.tap"
           tests/unit.test.ts tests/desktop-credentials.test.ts tests/atomic-rename.test.ts tests/concurrent-node-write.test.ts tests/desktop-watchdog.test.ts
-          tests/desktop-tools.test.ts tests/media-processes.test.ts
+          tests/desktop-tools.test.ts tests/http-shutdown.test.ts tests/media-processes.test.ts
           tests/project-asset-index.test.ts tests/project-import.test.ts tests/project-share-bundle.test.ts
           tests/opend-7133-asset-processes.test.ts tests/opend-7136-media-recovery.test.ts
           tests/media-input-validation.test.ts tests/media-recovery.test.ts tests/ffmpeg-burn-subtitles.test.ts

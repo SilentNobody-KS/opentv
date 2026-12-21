@@ -1,3 +1,4 @@
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { AUTH_STAGES, type AuthStage, type LoginError } from '../../shared/account-login.ts';
 import { createLinkCatalog } from './link.ts';
 
@@ -59,6 +60,9 @@ export class VelaLoginProgress {
 export interface PendingLoginState {
   id: string;
   cleanup: Promise<void>;
+  readonly exited: boolean;
+  settled: Promise<void>;
+  onVerified?: (tokenHash: string | undefined) => void;
   progress: VelaLoginProgress;
   authUrl?: string;
   error?: LoginError;
@@ -68,7 +72,7 @@ export interface PendingLoginState {
 export function loginFields(login: PendingLoginState) {
   return {
     loginPending: true, loginId: login.id,
-    ...(login.authUrl ? { authUrl: login.authUrl } : {}),
+    ...(!login.exited && login.authUrl ? { authUrl: login.authUrl } : {}),
     ...(login.progress.browserFailed ? { browserOpenFailed: true } : {}),
   };
 }
@@ -97,4 +101,53 @@ export async function verifyKeptRuntime(
   // Any failure, including a network error, leaves the key unverified.
   const failure = await createLinkCatalog()(base, profile.runtimeKey, { refresh: true }).then(() => undefined, (error: unknown) => error ?? 'failed');
   if (failure === undefined) reauth.runtimeVerified = runtimeHash;
+}
+
+// The npm launcher spawns a native vela process. Stop both before the parent exits.
+export function terminateLoginTree(child: ChildProcess): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform === 'win32') {
+      execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        windowsHide: true, stdio: 'ignore', timeout: 3000,
+      });
+    } else {
+      process.kill(-child.pid, 'SIGKILL');
+    }
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
+// Parse complete lines, including frames after the URL. Never publish a
+// partially received URL or mix interleaved stdout and stderr chunks.
+export function readLoginOutput(
+  stream: NodeJS.ReadableStream, state: PendingLoginState, attemptId: string,
+  authorizationUrl: (line: string) => string | undefined, ready: () => void,
+) {
+  let tail = '';
+  let labeled = false;
+  function readLine(line: string) {
+    if (state.error) return;
+    state.progress.read(line, attemptId);
+    if (state.authUrl || line.startsWith('OPEN_DESIGN_AMR_AUTH_STAGE')) return;
+    const label = /^Open this URL to continue:\s*/i;
+    if (label.test(line)) {
+      labeled = true;
+      line = line.replace(label, '');
+    }
+    if (!line) return;
+    const url = /^https:\/\/[^\s"'<>]+$/i.test(line) && authorizationUrl(line);
+    if (url) {
+      state.authUrl = url;
+      ready();
+    } else if (labeled) state.stop('invalid_authorization_url');
+  }
+  stream.setEncoding('utf8');
+  stream.on('data', chunk => {
+    const lines = (tail + chunk).split('\n');
+    tail = lines.pop()!.slice(-16_384);
+    for (const line of lines) readLine(line.trim());
+  });
+  stream.on('end', () => readLine(tail.trim()));
 }

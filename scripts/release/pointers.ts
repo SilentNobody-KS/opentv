@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { channelObjects, compareVersions, compatPayloadPairs, partial, setFloor, type Rollout } from './channel.ts';
 import { plan, readChecksums, sha256, sums, versionOf, type Manifest } from './manifest.ts';
+import { installerOnlyRelease } from './published-assets.ts';
 import { downloadPublic, writePointers, type Store } from './r2.ts';
 
 type Options = {
@@ -49,14 +50,14 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
   if (current.channel !== channel || typeof current.version !== 'string') throw new Error('Invalid channel manifest');
   const prefix = `${root}/${version}/`;
   const feedNames = ['latest-mac.yml', 'latest.yml'];
+  const verifyArchive = installerOnlyRelease({ channel, version });
   const promoting = feedsOnly && compareVersions(version, current.version) > 0;
   if (current.revokedVersions?.includes(version)) throw new Error('Cannot promote a revoked version');
   if (!feedsOnly && options.fromVersion !== current.version) throw new Error('from_version must match latest.json');
   if (options.minVersion && (!feedsOnly || partial(percentage))) throw new Error('Set min_version only at full rollout');
   let previous = current.version;
-  let manifest: Manifest;
+  let manifest = current;
   if (feedsOnly) {
-    manifest = current;
     if (promoting) {
       const staged = join(dir, 'rollout.json');
       await download(root + '/rollout.json', staged);
@@ -68,12 +69,18 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
       throw new Error('Expected current R2 version or active rollout');
     }
     setFloor(manifest, options.minVersion);
-    const sumsPath = join(files, sums);
-    await download(prefix + sums, sumsPath);
-    if (await sha256(sumsPath) !== manifest.files.find(file => file.name === sums)?.sha256) {
-      throw new Error('Current manifest does not match SHA256SUMS.txt');
-    }
-    const digests = readChecksums(files);
+  } else if (compareVersions(version, current.version) > 0) {
+    throw new Error('Rollback cannot promote a newer version');
+  }
+
+  const sumsPath = join(files, sums);
+  await download(prefix + sums, sumsPath);
+  const checksum = await sha256(sumsPath);
+  if (feedsOnly && checksum !== manifest.files.find(file => file.name === sums)?.sha256) {
+    throw new Error('Current manifest does not match SHA256SUMS.txt');
+  }
+  const digests = readChecksums(files);
+  if (feedsOnly && !verifyArchive) {
     for (const name of feedNames) {
       const path = join(files, name);
       await download(prefix + name, path);
@@ -85,42 +92,49 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
       for (const file of manifest.files) await store.check(file.url, file.size);
     }
   } else {
-    if (compareVersions(version, current.version) > 0) throw new Error('Rollback cannot promote a newer version');
-    const sumsPath = join(files, sums);
-    await download(prefix + sums, sumsPath);
-    const digests = readChecksums(files);
-    if (!feedNames.every(name => digests.has(name))) throw new Error('Rollback requires both updater feeds');
-    const assets = [{ name: sums, size: statSync(sumsPath).size, digest: 'sha256:' + await sha256(sumsPath) }];
+    if (!feedNames.every(name => digests.has(name))) throw new Error('Expected both updater feeds in the archive');
+    const assets = [{ name: sums, size: statSync(sumsPath).size, digest: 'sha256:' + checksum }];
     for (const [name, digest] of digests) {
       const path = join(files, name);
       await download(prefix + name, path);
-      if (await sha256(path) !== digest) throw new Error(`Rollback checksum mismatch: ${name}`);
+      if (await sha256(path) !== digest) throw new Error(`${feedsOnly ? 'Rollout' : 'Rollback'} checksum mismatch: ${name}`);
       assets.push({ name, size: statSync(path).size, digest: 'sha256:' + digest });
     }
-    // Historical directories have no latest.json snapshot. Use the builder's
-    // release date when the original channel manifest is no longer current.
-    const mac = parse(readFileSync(join(files, 'latest-mac.yml'), 'utf8'), { maxAliasCount: 0 });
-    manifest = plan({
-      tag_name: options.rollbackTag?.(version) ?? (current.version === version ? current.tag : 'v' + version),
-      prerelease: channel === 'test', draft: false, assets,
-      published_at: current.version === version ? current.publishedAt : mac.releaseDate,
-    }, origin);
-    if (manifest.channel !== channel || manifest.version !== version) throw new Error('Rollback channel or version mismatch');
-    if (current.minVersion && compareVersions(current.minVersion, version) <= 0) setFloor(manifest, current.minVersion);
-    const revoked = new Set(current.revokedVersions);
-    if (current.version !== version) revoked.add(current.version);
-    const key = root + '/rollout.json';
-    const path = join(dir, 'rollout.json');
-    const found = store ? store.get(key, path) : await downloadPublic(new URL('/' + key, origin), path, true) !== false;
-    if (found) {
-      const staged = JSON.parse(readFileSync(path, 'utf8'));
-      if (staged.active !== false && staged.channel !== channel) throw new Error('Rollout channel mismatch');
-      if (staged.active !== false && compareVersions(staged.version, current.version) > 0 && !revoked.has(staged.version)) {
-        revoked.add(staged.version);
-        previous = staged.version;
+    if (feedsOnly) {
+      // Neither rollout.json nor latest.json can substitute a different file,
+      // digest or source URL for a checksummed object in the version directory.
+      const archive = plan({ tag_name: tag!, prerelease: false, draft: false, assets, published_at: manifest.publishedAt }, origin);
+      if (archive.files.length !== manifest.files.length || !archive.files.every(file => manifest.files.some(item =>
+        item.name === file.name && item.sha256 === file.sha256 && item.size === file.size &&
+        item.platform === file.platform && item.url === file.url))) {
+        throw new Error('Current manifest does not match the versioned archive');
       }
+    } else {
+      // Historical directories have no latest.json snapshot. Use the builder's
+      // release date when the original channel manifest is no longer current.
+      const mac = parse(readFileSync(join(files, 'latest-mac.yml'), 'utf8'), { maxAliasCount: 0 });
+      manifest = plan({
+        tag_name: options.rollbackTag?.(version) ?? (current.version === version ? current.tag : 'v' + version),
+        prerelease: channel === 'test', draft: false, assets,
+        published_at: current.version === version ? current.publishedAt : mac.releaseDate,
+      }, origin);
+      if (manifest.channel !== channel || manifest.version !== version) throw new Error('Rollback channel or version mismatch');
+      if (current.minVersion && compareVersions(current.minVersion, version) <= 0) setFloor(manifest, current.minVersion);
+      const revoked = new Set(current.revokedVersions);
+      if (current.version !== version) revoked.add(current.version);
+      const key = root + '/rollout.json';
+      const path = join(dir, 'rollout.json');
+      const found = store ? store.get(key, path) : await downloadPublic(new URL('/' + key, origin), path, true) !== false;
+      if (found) {
+        const staged = JSON.parse(readFileSync(path, 'utf8'));
+        if (staged.active !== false && staged.channel !== channel) throw new Error('Rollout channel mismatch');
+        if (staged.active !== false && compareVersions(staged.version, current.version) > 0 && !revoked.has(staged.version)) {
+          revoked.add(staged.version);
+          previous = staged.version;
+        }
+      }
+      manifest.revokedVersions = [...revoked];
     }
-    manifest.revokedVersions = [...revoked];
     for (const file of manifest.files) {
       if (file.name.endsWith('.dmg') || file.name.endsWith('.exe')) {
         const payload = file.name.replace(/\.dmg$/, '.zip');
@@ -132,12 +146,12 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
 
   for (const pair of compatPayloadPairs(manifest, options.brandPrefix)) {
     if (store) await store.check(pair.compatUrl, pair.size);
-    if (!feedsOnly) {
-      // Rollback feeds point at these bytes. Check them against the canonical
+    if (!feedsOnly || verifyArchive) {
+      // Updater feeds point at these bytes. Check them against the canonical
       // checksum even when the public object has the expected length.
       const path = join(dir, 'rollback-copy');
       await download(pair.compatKey, path);
-      if (await sha256(path) !== pair.sha256) throw new Error(`Rollback checksum mismatch: ${pair.compatKey}`);
+      if (await sha256(path) !== pair.sha256) throw new Error(`${feedsOnly ? 'Rollout' : 'Rollback'} checksum mismatch: ${pair.compatKey}`);
     }
   }
   const objects = channelObjects(manifest, files, percentage, options.brandPrefix);
@@ -145,7 +159,7 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
   for (const feed of objects.feeds) {
     const yaml = parse(readFileSync(join(files, feed.name), 'utf8'), { maxAliasCount: 0 });
     if (yaml.version !== version) throw new Error(`Version mismatch in ${feed.name}`);
-    if (feedsOnly) continue;
+    if (feedsOnly && !verifyArchive) continue;
     const payloads = manifest.files.filter(file => feed.name === 'latest.yml'
       ? file.platform === 'win-x64' : file.name.endsWith('.zip'));
     for (const payload of payloads) {

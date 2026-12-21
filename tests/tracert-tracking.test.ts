@@ -8,7 +8,6 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { pricingAmount, pricingContext } from '../web/src/tracking/pricing.ts';
 import { assertTurnMetrics, startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
 import { assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
@@ -289,7 +288,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     await utimes(dump, new Date(now - 5000), new Date(now - 5000));
     await start().recovered;
     assert.partialDeepStrictEqual(facts[4], { status: 'crashed', process_role: 'unknown', session_duration_ms: 5000 });
-    assert.equal(facts[4].release_channel, 'candidate');
+    assert.partialDeepStrictEqual(facts[4], { release_channel: 'candidate', current_version: '0.1.3-test.3' });
     await utimes(dump, 1, 1);
     const nested = path.join(dir, 'Crashpad', 'upload-candidate-prod', 'pending');
     await mkdir(nested, { recursive: true });
@@ -638,16 +637,16 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.ok(Number.isFinite(Date.parse(invalidDateLink.entryAt)));
   });
 
-  it('keeps Pricing segments bounded and omits wallet identity and raw custom values', () => {
-    const wallet = { firstTopUp: false, balanceCents: 3456, workspaceName: 'private', workspaceId: 'internal' };
-    assert.deepEqual(pricingContext(true, wallet), { signed_in: true, recharge_kind: 'repeat', balance_band: '10_to_99' });
-    assert.deepEqual(pricingContext(false), { signed_in: false, recharge_kind: 'unknown', balance_band: 'unknown' });
-    assert.equal(pricingContext(true, { balanceCents: 0 }).recharge_kind, 'unknown');
-    assert.deepEqual(pricingAmount('custom', 1000, 50000), { amount_kind: 'custom', amount_band: '1000_plus' });
-    assert.deepEqual(pricingAmount('custom', Number.NaN), {});
-    assert.deepEqual(pricingAmount('preset', 20, 1000), { amount_kind: 'preset', amount_usd: 20, estimated_bonus_cents: 1000 });
-    assert.equal(UI_VIEW_REGISTRY.pricing.recharge_blocked.tier, 'core');
-    assert.equal(UI_CLICK_REGISTRY.pricing.contact_sales.navTarget, 'external');
+  it('registers Pricing impressions and distinct navigation and subscription actions', () => {
+    for (const element of ['recharge_blocked', 'membership', 'membership_campaign', 'wallet'] as const) {
+      assert.equal(UI_VIEW_REGISTRY.pricing[element].tier, 'core');
+    }
+    for (const element of ['switch_tab', 'switch_period'] as const) {
+      assert.equal(UI_CLICK_REGISTRY.pricing[element].navTarget, 'none');
+    }
+    for (const element of ['contact_sales', 'subscribe', 'manage_subscription'] as const) {
+      assert.equal(UI_CLICK_REGISTRY.pricing[element].navTarget, 'external');
+    }
     assert.equal(UI_CLICK_REGISTRY.pricing.refresh_balance.tier, 'utility');
   });
 
@@ -657,11 +656,11 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const action = store.slice(store.indexOf('openPricingPage: (hookId, viaLink'), store.indexOf('openModal: (kind, section'));
     assert.match(action, /if \(!showPricing\(get\(\)\)\) return;[\s\S]+trackUiClick/);
     assert.equal(action.match(/trackUiClick\(/g)?.length, 1);
-    assert.ok(action.includes("trackUiClick(area, 'open_pricing', { hook_id: hookId, nav_target: 'pricing' })"));
+    assert.ok(action.includes("trackUiClick(pricingPageAreas[hookId], 'open_pricing', { hook_id: hookId, nav_target: 'pricing', ...campaign })"));
     assert.equal(resolveTrackingPage('/pricing'), 'pricing');
     for (const [file, hook] of [
       ['home/HomeShell', 'sidebar_pricing'],
-      ['chrome/ProjectTabBar', 'home_banner_pricing'],
+      ['chrome/ProjectTabBar', 'home_banner_pricing'], ['chrome/ProjectTabBar', 'home_campaign_pricing'],
       ['chrome/GlobalAccountMenu', 'canvas_header_pricing'],
     ]) {
       const component = await source(`components/${file}.tsx`);
@@ -1003,11 +1002,9 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       const cliDir = await makeTempDir('opentv-cli-utm-');
       const cliCfgPath = path.join(cliDir, 'custom-config.json');
       const cliBaseEnv: NodeJS.ProcessEnv = { ...process.env };
-      delete cliBaseEnv.NODE_TEST_CONTEXT;
-      delete cliBaseEnv.NODE_ENV;
-      delete cliBaseEnv.CI;
-      delete cliBaseEnv.OPENTV_TELEMETRY;
-      delete cliBaseEnv.DO_NOT_TRACK;
+      for (const key of ['NODE_TEST_CONTEXT', 'NODE_ENV', 'CI', 'OPENTV_TEST_MODE', 'TEST_WORKER_INDEX', 'PLAYWRIGHT_TEST', 'PLAYWRIGHT_WORKER_INDEX', 'PW_TEST_SOURCE_TRANSFORM', 'OPENTV_TELEMETRY', 'DO_NOT_TRACK']) {
+        delete cliBaseEnv[key];
+      }
       cliBaseEnv.HOME = cliHome;
       cliBaseEnv.OPENTV_CONFIG_PATH = cliCfgPath;
 
@@ -2725,7 +2722,7 @@ exec sleep 30`);
       assert.equal(customPageView?.properties?.work_id, expectedCustomWorkId);
       assert.equal(customExplicitClick?.properties?.work_id, expectedCustomWorkId);
       assert.equal(customRouteClick?.properties?.work_id, expectedCustomWorkId);
-
+      assert.doesNotMatch(JSON.stringify(collector.batches), /imported-client-drama|Custom Join Test/);
       await page.goto(`${url}/settings/privacy`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       const usageSwitch = '[data-testid="telemetry-toggle"]';
       await page.waitForSelector(usageSwitch, { timeout: 10_000 });

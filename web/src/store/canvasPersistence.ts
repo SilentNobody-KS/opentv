@@ -121,14 +121,15 @@ export function canvasPersistence({
         await canvasSaves.flush(key, { resetFailures: true });
         return;
       }
-      const scope = !mounted && !hosted && draftScope(get().accountStatus);
+      const { accountStatus, bootstrapped, startupDraftScope } = get();
+      const scope = !mounted && !hosted && (accountStatus || bootstrapped ? draftScope(accountStatus) : startupDraftScope);
       const root = scope && get().projects.find(project => project.id === activeProjectId)?.rootDir;
       let retireDraft: ReturnType<typeof persist>;
       if (!mounted && !hosted) {
         try {
           if (scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId) {
             retireDraft = persist(doc, [scope, root, activeProjectId, activeCanvasId, draftWriter()]);
-          } else if (get().bootstrapped) warnDraft();
+          } else warnDraft();
         } catch {
           // Insecure contexts may lack crypto.randomUUID. The ordinary save
           // and leave guard must work independently of local backup support.

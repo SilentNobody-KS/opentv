@@ -147,6 +147,17 @@ export function desktopSbom(root: string, sources: string, platform: string) {
       'bom-ref': purl, scope: 'required', licenses: licenses(MEDIA_LICENSES[name]), hashes: [{ alg: 'SHA-256', content }] });
   }
   if (required.size) throw new Error('Missing media source: ' + [...required].join(', '));
+  // Pin the actual desktop input before architecture selection and platform signing.
+  const resolver = JSON.parse(readFileSync(join(root, 'shared/yt-dlp.json'), 'utf8'));
+  const asset = targetOs === 'darwin' ? resolver.darwinDesktop : resolver[targetOs];
+  if (!['win32', 'darwin', 'linux'].includes(targetOs) || !/^[a-f0-9]{64}$/.test(asset?.sha256)) {
+    throw new Error('Missing resolver build pin');
+  }
+  const resolverPurl = 'pkg:generic/yt-dlp@' + resolver.version;
+  native.push(resolverPurl);
+  components.push({ type: 'application', name: 'yt-dlp', version: resolver.version, purl: resolverPurl,
+    'bom-ref': resolverPurl, scope: 'required', licenses: licenses('GPL-3.0-or-later'),
+    hashes: [{ alg: 'SHA-256', content: asset.sha256 }] });
   // The macOS packaging hook compiles antirez/h3.c from a pinned source archive.
   if (platform.startsWith('darwin-')) {
     const pin = /^const revision = '([\da-f]{40})';\nconst sha256 = '([\da-f]{64})';$/m

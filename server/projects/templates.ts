@@ -732,7 +732,7 @@ export class TemplateStore {
       opts.signal?.throwIfAborted();
       opts.onPersist?.();
       let { project, canvas } = await importProjectZip(projectStore, zipBytes, {
-        name: opts.name?.trim() || template.name,
+        fromTemplate: true, name: opts.name?.trim() || template.name,
       });
       if (opts.providers) {
         const routing = await loadGraphModels(opts.providers, [], { allowFallbackOnly: true });

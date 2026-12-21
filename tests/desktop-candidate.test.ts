@@ -21,6 +21,15 @@ function matrix(overrides: Record<string, string> = {}) {
   return JSON.parse(output.trim().replace(/^matrix=/, '')).include;
 }
 
+test('all packaged desktop jobs disable telemetry before running installers and smoke tests', () => {
+  const install = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
+  const ci = parse(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
+  const linux = ci.jobs.core.steps.find((step: { name?: string }) => step.name === 'Start the packaged Linux desktop');
+  for (const env of [pkg.env, workflow.jobs.release_package.env, install.jobs.verify.env, linux?.env]) {
+    assert.partialDeepStrictEqual(env, { OPENTV_TELEMETRY: '0', DO_NOT_TRACK: '1' });
+  }
+});
+
 test('automatic updates isolate test APIs and require signed release builds', () => {
   const { inputs } = workflow.on.workflow_dispatch;
   const step = validate.steps.find((s: { id?: string }) => s.id === 'channel');
@@ -374,7 +383,7 @@ test('final package budgets block candidate upload and attestation on every runn
   assert.ok(gate < pkg.steps.findIndex((s: { uses?: string }) => s.uses?.startsWith('actions/attest@')));
 });
 
-test('production Mac signing waits for macos-signing approval while previews and test signing do not', () => {
+test('production Mac signing uses the macos-signing environment while previews and test signing do not', () => {
   const environment = (inputs: object, matrixEntry: object, ref = 'refs/heads/main') => runInNewContext(pkg.environment.slice(3, -2), {
     inputs: { profile: 'release', sign: true, preview_sha: '', ...inputs }, matrix: matrixEntry, github: { ref },
     needs: { validate: { outputs: { signing_ready: 'true' } } },
@@ -386,11 +395,11 @@ test('production Mac signing waits for macos-signing approval while previews and
   const linux = { runner: 'ubuntu-24.04', arch: 'x64' };
   assert.equal(environment({}, appleSilicon), 'macos-signing');
   assert.equal(environment({}, intel), 'macos-signing');
-  // Branch dispatches still declare it, so the main-only policy rejects them instead of skipping approval.
+  // Branch dispatches still declare it, so the environment ref restrictions apply.
   assert.equal(environment({}, appleSilicon, 'refs/heads/topic'), 'macos-signing');
   assert.equal(environment({}, windows), 'windows-signing');
   assert.equal(environment({}, linux), 'ci-cache-write');
-  // Unsigned release builds keep the cache writer, and test or preview signing needs no approval.
+  // Unsigned release builds keep the cache writer, and test or preview signing skips these environments.
   assert.equal(environment({ sign: false }, appleSilicon), 'ci-cache-write');
   assert.equal(environment({ profile: 'test' }, appleSilicon), '');
   assert.equal(environment({ profile: 'test', preview_sha: 'a'.repeat(40) }, { runner: 'macos-15', host: 'macos-15', arch: 'arm64' }), '');

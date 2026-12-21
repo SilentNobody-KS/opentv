@@ -67,7 +67,7 @@ const jobBadge: Partial<Record<WorkflowJob['status'], string>> = {
   running: 'otv-badge-cyan', completed: 'otv-badge-success', error: 'otv-badge-danger',
 };
 
-export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
+export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome?: boolean; inert?: boolean }) {
   const t = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -304,7 +304,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
   return (
     <div
       ref={setRow2El}
-      className="otv-row2"
+      className="otv-row2" inert={inert}
       data-testid="canvas-sub-bar"
       data-host-chrome={hostChrome ? 'true' : undefined}
       data-popover-open={anyPopoverOpen ? 'true' : undefined}

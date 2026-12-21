@@ -22,7 +22,7 @@ import workspacePanelsCss from '../components/canvas/workspace-panels.css?inline
 import { LeftToolRail } from '../components/drawers/LeftToolRail';
 import { buildWorkspacePath, parseWorkspacePath } from '../router/paths';
 import { trackUiClick } from '../tracking/tracert';
-import { useAppStore } from '../store/useAppStore';
+import { isCanvasDraftChecking, useAppStore } from '../store/useAppStore';
 import { formatUserError } from '../utils/errorDisplay';
 import { PortalContainer } from '../productRoot';
 import { isHostChromeMode } from '../utils/hostChrome';
@@ -90,6 +90,7 @@ export function WorkspaceLayout() {
   const navigate = useNavigate();
 
   const locale = useAppStore((s) => s.locale);
+  const checkingDraft = useAppStore(isCanvasDraftChecking);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
@@ -505,9 +506,10 @@ export function WorkspaceLayout() {
   return (
     <>
       <LazyStyle id="workspace-panels" css={workspacePanelsCss} />
-      {viewMode !== 'interactive' && <CanvasSubBar hostChrome={hostChrome} />}
+      {viewMode !== 'interactive' && <CanvasSubBar hostChrome={hostChrome} inert={checkingDraft} />}
       <div
         ref={workspaceRef}
+        inert={checkingDraft}
         className="otv-workspace"
         style={workspaceStyle}
         data-agent-open={!hostChrome && agentDock !== 'closed' ? 'true' : 'false'}

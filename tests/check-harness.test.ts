@@ -71,6 +71,18 @@ test('structured findings fail with exit 1 and a diagnostic summary', t => {
   assert.match(read('summary'), /broken\.ts/);
 });
 
+test('notices alone pass, while suppression growth blocks like other findings', t => {
+  const { verify, read } = fixture(t);
+  const notice = { kind: 'lint', severity: 'notice' };
+  const clean = verify(0, JSON.stringify({ exitCode: 0, ok: true, diagnostics: [notice] }));
+  assert.equal(clean.status, 0, clean.log);
+  const growth = verify(1, JSON.stringify({
+    exitCode: 1, ok: false, diagnostics: [notice, { kind: 'suppression-growth', file: 'new.ts', line: 1 }],
+  }));
+  assert.equal(growth.status, 1, growth.log);
+  assert.match(read('summary'), /1 diagnostics[\s\S]*suppression-growth/);
+});
+
 test('no usable base fails unverified even if the tool would pass an empty diff', t => {
   const { git, verify } = fixture(t);
   git('update-ref', 'refs/remotes/origin/trunk', 'HEAD');
@@ -92,10 +104,15 @@ test('dependency installation failure fails the required harness step', t => {
 
 for (const [reason, code, report] of [
   ['tool exit 2', 2, ''],
+  ['tool exit 2 despite a clean report', 2, pass],
   ['launch error', 127, ''],
   ['timeout', 124, ''],
   ['conflicting reports', 0, '{}\n' + pass],
   ['incomplete success', 0, '{}'],
+  ['missing diagnostics', 0, '{"exitCode":0,"ok":true}'],
+  ['clean with a finding', 0, '{"exitCode":0,"ok":true,"diagnostics":[{"kind":"lint"}]}'],
+  ['findings with a clean report', 1, pass],
+  ['only notices on failure', 1, '{"exitCode":1,"ok":false,"diagnostics":[{"kind":"lint","severity":"notice"}]}'],
   ['unstructured failure', 1, ''],
 ] as const) {
   test(`${reason} fails unverified without blaming code`, t => {

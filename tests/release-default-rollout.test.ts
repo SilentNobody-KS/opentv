@@ -7,6 +7,9 @@ import { test, type TestContext } from 'node:test';
 import { parse } from 'yaml';
 import { liveRollout, loadStartRollout, stableStartPercentage, startRollout } from '../scripts/release/default-rollout.ts';
 import { inspectRelease } from '../scripts/release/manifest.ts';
+import { updatePointers } from '../scripts/release/pointers.ts';
+import { publish } from '../scripts/release/r2.ts';
+import { existingChannel } from './helpers/release-archive.ts';
 
 function temp(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'opentv-default-rollout-'));
@@ -14,14 +17,14 @@ function temp(t: TestContext) {
   return dir;
 }
 
-test('new stable publications start at 10% unless a percentage is given', t => {
-  assert.equal(stableStartPercentage, 10);
+test('new stable publications start at 100% unless a percentage is given', t => {
+  assert.equal(stableStartPercentage, 100);
   const dir = temp(t);
   const start = (requested: Parameters<typeof startRollout>[0]['requested'], channel = 'stable', latestRelease = true, minVersion?: string) =>
     startRollout({ requested, channel, latestRelease, minVersion, dir });
-  assert.equal(start(undefined), 10);
-  assert.equal(loadStartRollout(dir), 10);
-  // Explicit choices, including an explicit full rollout, are kept as before.
+  assert.equal(start(undefined), 100);
+  assert.equal(loadStartRollout(dir), 100);
+  // Explicit choices, including an explicit staged rollout, are kept as before.
   for (const requested of [100, 20, { mac: 10, windows: 0 }, { mac: 100, windows: 100 }]) {
     const other = temp(t);
     assert.deepEqual(startRollout({ requested, channel: 'stable', latestRelease: true, dir: other }), requested);
@@ -35,7 +38,7 @@ test('new stable publications start at 10% unless a percentage is given', t => {
   }
 });
 
-test('an emergency min_version needs an explicit full rollout instead of the 10% default', t => {
+test('an emergency min_version needs an explicit full rollout even with the 100% default', t => {
   const dir = temp(t);
   assert.throws(() => startRollout({ requested: undefined, channel: 'stable', latestRelease: true, minVersion: '0.1.3', dir }),
     /staging_percentage=100.*min_version/);
@@ -64,7 +67,7 @@ test('later sync steps use the start rollout chosen by the prepare step', t => {
   assert.equal(runSync(t, 'card', { MIN_VERSION: '0.1.0' }).status, 0, 'no stored start keeps the full rollout');
 });
 
-test('the first stable publication at 10% still sends the Feishu card', t => {
+test('an explicitly staged first stable publication at 10% still sends the Feishu card', t => {
   const notify = { DRY_RUN: 'false', SYNCED: 'true', POINTERS_UPDATED: 'true', FULL: 'false', NOTIFY_ENABLED: 'true', WEBHOOK: 'https://example.org/hook' };
   // Delivery is attempted (and the test webhook rejected) instead of being skipped for the staged run.
   const staged = runSync(t, 'notify', notify, 10);
@@ -82,16 +85,23 @@ test('the first stable publication at 10% still sends the Feishu card', t => {
   assert.equal(step.env.POINTERS_UPDATED, '${{ steps.upload.outputs.pointers_updated }}');
 });
 
-test('workflow inputs and the runbook describe the 10% stable default and the full-rollout override', () => {
+test('workflow inputs and the runbook describe the 100% stable default', () => {
   for (const name of ['desktop-release.yml', 'release-sync.yml']) {
     const workflow = parse(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8'));
     const inputs = (workflow.on.workflow_dispatch ?? workflow.on.workflow_call).inputs;
-    assert.match(inputs.staging_percentage.description, /stable.*10%.*100 for full/i, name);
+    assert.match(inputs.staging_percentage.description, /stable.*100%/i, name);
+    if (name === 'release-sync.yml') {
+      assert.match(inputs.staging_percentage.description, /blank keeps confirmed.*ordinary retries/i);
+      assert.match(inputs.staging_percentage.description, /feeds_only.*blank promotes to 100%/i);
+      assert.match(inputs.feeds_only.description, /blank percentages promote to 100%.*enter percentages to stay staged/i);
+    }
   }
   const runbook = readFileSync(new URL('../docs/releasing-desktop.md', import.meta.url), 'utf8');
-  assert.match(runbook, /默认从 10% 开始/);
+  assert.match(runbook, /正式版默认全量（100%）/);
+  assert.match(runbook, /普通补同步留空比例时，沿用可确认的线上比例/);
+  assert.match(runbook, /`feeds_only` 留空比例即全量，保留灰度请明确传入比例/);
   assert.match(runbook, /staging_percentage=100.*min_version/);
-  assert.doesNotMatch(runbook, /当前正式发布流程未传比例时会全量同步/);
+  assert.doesNotMatch(runbook, /默认从 10% 开始/);
 });
 
 const feed = (version: string, percentage?: number) =>
@@ -113,20 +123,20 @@ test('re-running the newest stable release without a percentage keeps the rollou
     const dir = temp(t);
     return { value: startRollout({ requested: undefined, channel: 'stable', latestRelease: true, minVersion, dir, live }), stored: loadStartRollout(dir) };
   };
-  // Already full and GitHub Latest: a card preview or retry stays full instead of hitting the Latest guard at 10%.
+  // Already full and GitHub Latest: card previews and retries stay full.
   assert.deepEqual(run(100), { value: undefined, stored: undefined });
   assert.deepEqual(run(100, '0.1.3'), { value: undefined, stored: undefined });
-  // An active rollout continues at its current percentage instead of falling back to 10%.
+  // An active rollout continues at its current percentage instead of promoting to 100%.
   assert.deepEqual(run(50), { value: 50, stored: 50 });
   assert.deepEqual(run({ mac: 25, windows: 0 }), { value: { mac: 25, windows: 0 }, stored: { mac: 25, windows: 0 } });
   assert.deepEqual(run({ mac: 100, windows: 100 }), { value: undefined, stored: undefined });
   assert.throws(() => run(50, '0.1.3').value, /min_version/);
-  // Only a version that no feed serves yet starts at 10%.
-  assert.deepEqual(run(null), { value: 10, stored: 10 });
+  // A version that no feed serves yet starts at 100%.
+  assert.deepEqual(run(null), { value: 100, stored: 100 });
   // A stale decision in a reused directory is cleared when this run keeps the full rollout.
   const reused = temp(t);
   startRollout({ requested: undefined, channel: 'stable', latestRelease: true, dir: reused, live: null });
-  assert.equal(loadStartRollout(reused), 10);
+  assert.equal(loadStartRollout(reused), 100);
   startRollout({ requested: 100, channel: 'stable', latestRelease: true, dir: reused });
   assert.equal(loadStartRollout(reused), undefined);
 });
@@ -171,4 +181,126 @@ test('only numeric stagingPercentage values from 0 to 100 are accepted from the 
       /latest\.yml has an invalid stagingPercentage.*Pass staging_percentage explicitly/, value);
   }
   assert.equal(liveRollout('0.1.4', { mac: raw('0'), windows: raw('100') }) !== null, true);
+});
+
+function stableRetry(t: TestContext) {
+  const state = existingChannel('OpenTV', 'stable', '0.1.5', false, true);
+  const { root, objects, manifest, prefix } = state;
+  const dir = temp(t);
+  mkdirSync(join(dir, 'files'));
+  for (const { name } of manifest.files) writeFileSync(join(dir, 'files', name), objects.get(prefix + name)!);
+  const previous = existingChannel('OpenTV', 'stable', '0.1.4').manifest;
+  objects.set(root + 'latest.json', JSON.stringify(previous));
+  objects.set(root + 'latest-mac.yml', feed(previous.version));
+  objects.set(root + 'latest.yml', feed(previous.version));
+  const prepare = (mac?: string, windows?: string) => startRollout({
+    dir, channel: 'stable', latestRelease: true, requested: undefined, live: liveRollout(manifest.version, { mac, windows }),
+  });
+  return { ...state, dir, prepare };
+}
+
+const split = { mac: 25, windows: 0 };
+
+for (const scenario of ['missing', 'old', 'interrupted', 'stale split', 'stale full']) {
+  test('blank stable retry blocks promotion with ' + scenario + ' public feeds and an active R2 rollout', async t => {
+    const { root, objects, manifest, store, events, dir, prepare } = stableRetry(t);
+    const mac = root + 'latest-mac.yml';
+    const win = root + 'latest.yml';
+    const old = [objects.get(mac), objects.get(win)] as const;
+    if (scenario === 'interrupted') {
+      const interrupted = { ...store, put(...args: Parameters<typeof store.put>) {
+        if (args[0] === mac) throw new Error('first feed write interrupted');
+        store.put(...args);
+      } };
+      await assert.rejects(publish(manifest, dir, interrupted, true, split), /first feed write interrupted/);
+    } else {
+      await publish(manifest, dir, store, true, split);
+    }
+    assert.equal(JSON.parse(objects.get(root + 'rollout.json')!).tag, manifest.tag);
+    if (scenario === 'missing') prepare();
+    else if (scenario === 'stale split') prepare(feed(manifest.version, 50), feed(manifest.version, 10));
+    else if (scenario === 'stale full') prepare(feed(manifest.version), feed(manifest.version));
+    else prepare(...old);
+    const before = new Map(objects);
+    events.length = 0;
+    await assert.rejects(publish(manifest, dir, store), /staging_percentage/);
+    assert.deepEqual(objects, before);
+    assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, '0.1.4');
+    assert.ok(!events.some(e => /^(put|copy) /.test(e)));
+    // A deliberate full sync remains available after resolving the discrepancy.
+    assert.equal((await publish(manifest, dir, store, true, 100)).pointersUpdated, true);
+    assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, manifest.version);
+  });
+}
+
+test('ordinary stable sync starts full and preserves confirmed per-OS percentages on retry', async t => {
+  const { root, objects, manifest, store, dir, prepare } = stableRetry(t);
+  const mac = root + 'latest-mac.yml';
+  const win = root + 'latest.yml';
+  objects.set(root + 'rollout.json', JSON.stringify({ active: false }));
+  assert.equal(prepare(objects.get(mac), objects.get(win)), 100);
+  assert.equal((await publish(manifest, dir, store)).pointersUpdated, true);
+  assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, manifest.version);
+  const retry = stableRetry(t);
+  await publish(retry.manifest, retry.dir, retry.store, true, split);
+  assert.deepEqual(retry.prepare(retry.objects.get(mac), retry.objects.get(win)), split);
+  await publish(retry.manifest, retry.dir, retry.store);
+  assert.equal(JSON.parse(retry.objects.get(root + 'latest.json')!).version, '0.1.4');
+  assert.equal(parse(retry.objects.get(mac)!).stagingPercentage, 25);
+  assert.equal(parse(retry.objects.get(win)!).stagingPercentage, 0);
+});
+
+test('feeds_only with blank percentages promotes both systems and accepts a minimum version', async t => {
+  for (const minVersion of [undefined, '0.1.3']) {
+    const { root, objects, manifest, store, dir } = stableRetry(t);
+    await publish(manifest, dir, store, true, split);
+    await updatePointers(dir, { channel: 'stable', tag: manifest.tag, feedsOnly: true, minVersion }, store);
+    assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, manifest.version);
+    for (const file of ['latest-mac.yml', 'latest.yml']) {
+      const doc = parse(objects.get(root + file)!);
+      assert.equal(doc.stagingPercentage, undefined);
+      assert.equal(doc.minVersion, minVersion);
+    }
+  }
+});
+
+test('the upload command never requests GitHub Latest when the default 100% conflicts with R2 staging', t => {
+  // Use a pre-attestation archive so the only expected GitHub operation would be moving Latest.
+  const { manifest, prefix, objects, root } = existingChannel('OpenDesign-TV', 'stable', '0.1.3');
+  objects.set(root + 'latest.json', JSON.stringify(existingChannel('OpenDesign-TV', 'stable', '0.1.2').manifest));
+  objects.set(root + 'rollout.json', JSON.stringify(manifest));
+  const runner = temp(t);
+  const dir = join(runner, 'opentv-release');
+  mkdirSync(join(dir, 'files'), { recursive: true });
+  for (const { name } of manifest.files) writeFileSync(join(dir, 'files', name), objects.get(prefix + name)!);
+  writeFileSync(join(dir, 'latest.json'), JSON.stringify(manifest));
+  writeFileSync(join(dir, 'github.json'), JSON.stringify({ id: 42, prerelease: false, draft: false }));
+  writeFileSync(join(dir, 'start-rollout.json'), '100');
+  writeFileSync(join(runner, 'objects.json'), JSON.stringify(Object.fromEntries(objects)));
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import child from 'node:child_process';
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const objects = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/objects.json'));
+    child.execFileSync = () => { throw new Error('Unexpected GitHub request'); };
+    child.spawnSync = (cmd, args) => {
+      if (cmd !== 'aws' || args[1] !== 'get-object') throw new Error('Unexpected R2 write');
+      const body = objects[args[args.indexOf('--key') + 1]];
+      if (!body) return { status: 1, stderr: '(NoSuchKey)' };
+      writeFileSync(args.at(-1), body);
+      return { status: 0, stdout: '{"ETag":"fixture"}' };
+    };
+    syncBuiltinESMExports();
+    globalThis.fetch = async url => new Response(null, {
+      headers: { 'content-length': String(objects[new URL(url).pathname.slice(1)].length) },
+    });
+    process.argv[2] = 'upload';
+    await import('./scripts/release/sync.ts');
+  `], { encoding: 'utf8', env: {
+    RUNNER_TEMP: runner, DRY_RUN: 'false', LATEST_RELEASE: 'true', BUCKET: 'fixture', ENDPOINT: 'https://example.invalid',
+    AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture',
+  } });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Cannot confirm the active rollout.*staging_percentage/);
+  assert.doesNotMatch(result.stderr, /Unexpected GitHub request|Unexpected R2 write/);
 });

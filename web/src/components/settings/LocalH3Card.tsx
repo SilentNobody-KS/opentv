@@ -25,12 +25,14 @@ import {
   formatLocalH3NcnnGuidance,
   formatLocalH3Summary,
   getLocalH3EngineModeCopy,
+  getLocalH3ExternalServerCopy,
   getLocalH3SystemRequirementsCopy,
 } from '../../i18n/local-h3';
 import { useAppStore } from '../../store/useAppStore';
 import { formatUserError } from '../../utils/errorDisplay';
 import { trackUiClick } from '../../tracking/tracert';
 import { LocalH3EngineModePanel } from './LocalH3EngineModePanel';
+import { LocalH3ExternalServerPanel, type ExternalHttpEngine } from './LocalH3ExternalServerPanel';
 
 type LocalH3LaunchLogState = Awaited<ReturnType<typeof api.getLocalH3Logs>>;
 
@@ -45,6 +47,7 @@ export function LocalH3Card() {
   const summaryLocale = isZh ? 'zh-CN' : 'en-US';
   const requirementsCopy = getLocalH3SystemRequirementsCopy(locale);
   const engineCopy = getLocalH3EngineModeCopy(locale);
+  const externalCopy = getLocalH3ExternalServerCopy(locale);
 
   const [report, setReport] = useState<LocalH3DoctorReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -192,6 +195,37 @@ export function LocalH3Card() {
         err instanceof Error ? err.message : isZh ? '接入本地服务失败' : 'Failed to connect local service',
         'error',
       );
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleExternalConnect = async (input: {
+    baseUrl: string;
+    engine: ExternalHttpEngine;
+    apiKey?: string;
+  }): Promise<boolean> => {
+    trackUiClick('settings_local_h3', 'connect_local_h3', {
+      option_value: input.engine,
+    });
+    setConnecting(true);
+    try {
+      const res = await api.connectLocalH3({
+        baseUrl: input.baseUrl,
+        engine: input.engine,
+        ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+        verify: true,
+      });
+      setReport(res.report);
+      await Promise.all([refreshProviders(), refreshModels()]);
+      pushToast(`${externalCopy.connectedToast} (${input.engine})`, 'success');
+      return true;
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : externalCopy.connectFailedToast,
+        'error',
+      );
+      return false;
     } finally {
       setConnecting(false);
     }
@@ -465,6 +499,20 @@ export function LocalH3Card() {
           ncnnRoughMode={ncnnRoughMode}
           onSelectMode={setEngineModeOverride}
           onSelectRoughMode={setNcnnRoughMode}
+        />
+      )}
+
+      {/* Quick-connect existing BYO local / LAN HTTP server (Tela / SGLang / ComfyUI) */}
+      {report && (
+        <LocalH3ExternalServerPanel
+          copy={externalCopy}
+          initialUrl={
+            localProvider?.baseUrl && /^https?:\/\//i.test(localProvider.baseUrl)
+              ? localProvider.baseUrl
+              : report.services.find((s) => s.engine === 'tela' && s.running)?.endpoint
+          }
+          connecting={connecting}
+          onConnect={handleExternalConnect}
         />
       )}
 

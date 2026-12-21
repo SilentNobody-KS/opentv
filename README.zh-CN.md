@@ -36,6 +36,7 @@
 - 🎬 **210+ 一键复刻爆款工作流。** 内置 210+ 套短剧、漫剧、数字人口型广告与同镜对比模板，几分钟完成换角色、换画风、换音色与多语种改版。
 - 🌍 **制作一部剧，全球分发赚钱：** 🎨 制作 → 🗣️ 多语种本地化 → 💰 全球变现。自由混搭 **MiniMax H3**、**HappyWan**、**MAGI-2** 与 **Nano Banana 3** 以 1/10 成本完成成片，同一套分镜画布一键切换英/日/韩/西语配音、口型同步与字幕，同步分发到 **ReelShort、DramaBox、PineDrama、红果短剧、BUMP、Vigloo、TikTok 与 Instagram Reels**，一部剧赚遍全球高收入市场。
 - 💻 **本地优先，不限并发。** 透明本地目录 + 原生 Electron 桌面端，支持 **100% 免登录 BYOK**（631+ 模型），或一键登录 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 统一调用前沿语言模型与多模态模型。
+- 🎥 **[Seedance 2.6 在 OpenTV 首发 · 桌面端低至 1.43 折](https://open-design.ai/zh/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_zh-cn)** — Pro 及以上月付、年付会员使用 Seedance 2.6 均享 7 天五折。优惠期内，按 OpenTV 桌面端 Ultra 首年年付（$200/月）用满多模态额度折算，720p 视频低至官价的 1.43 折。 [官网优惠 · 年付低至 4 折 · DeepSeek 套餐 Go 首月 $8](https://open-design.ai/zh/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_zh-cn)
 
 <a id="workspace"></a>
 
@@ -141,6 +142,16 @@ cd opentv && npm install
 cp .env.example .env.local   # 填入 ATLASCLOUD_API_KEY（或在设置中登录 OpenDesign Go）
 npm run build && npm start   # 访问 http://127.0.0.1:41730（开发热更新用 npm run dev）
 ```
+
+源码和自托管部署仍需准备 FFmpeg 与 FFprobe。优先使用已校验的缓存。系统 yt-dlp 只有在 SHA-256 与固定版本相符时才会复用。没有匹配项时，
+`npm install` 或 `npm ci` 会将固定版本下载到 `node_modules/.cache/opentv`，校验后使用，
+无需全局安装。若跳过安装脚本、Docker 构建时只复制了依赖清单，或下载失败，首次使用平台
+链接时会自动重试。项目只读时会尝试服务用户的 `~/.opentv/tools`。下载工具需要服务端能访问
+GitHub Releases。离线容器可以在构建阶段复制源码后执行 `npm run postinstall`，并在最终镜像
+中保留缓存。本地上传和视频直链不依赖 yt-dlp。
+CI 或设置 `OPENTV_SKIP_YTDLP_DOWNLOAD=1` 只跳过安装阶段的下载。CI 制作离线镜像时可在联网阶段运行
+`node --experimental-strip-types -e "import('./server/remake/resolver.ts').then(m => m.resolver.ensure())"`。
+支持环境代理的 Node 版本可设置 `NODE_USE_ENV_PROXY=1` 通过代理下载安装工具。
 
 <a id="agent-wall"></a>
 

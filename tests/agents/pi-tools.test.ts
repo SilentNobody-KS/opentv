@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import type { OpenTvToolContext, OpenTvToolResult } from '../../server/agents/pi-contract.ts';
 import { createOpenTvAgentTools } from '../../server/agents/pi-tools.ts';
 import { AgentRuntime, NATIVE_AGENT_TOOLS } from '../../server/agents/runtime.ts';
+import { TurnGuard } from '../../server/agents/turn-guard.ts';
 import { eventBus } from '../../server/events.ts';
 import { TemplateStore } from '../../server/projects/templates.ts';
 import { ffmpegMedia, type StitchOptions } from '../../server/media/ffmpeg.ts';
@@ -591,4 +592,78 @@ test('pi filters unavailable MCP models before limiting the catalog', async t =>
   const catalog = JSON.parse(text(await tool('list_models').execute({ limit: 1 }, ctx)));
   assert.equal(catalog.totalCount, 1);
   assert.equal(catalog.models[0].id, 'available');
+});
+
+test('director sees all 11 image choices and the saved default before paging into contracts', async t => {
+  const { deps, ctx, tool } = await fixture(t);
+  const canvas = await deps.projectStore.getCanvas(ctx.projectId);
+  const turn = new TurnGuard({
+    projectId: ctx.projectId, canvasId: canvas.id, revision: canvas.revision!, mode: 'auto',
+    selectedNodeIds: [], initialNodeIds: [], requiredProviderIds: {},
+  }, 'Create a storyboard');
+  const list = createOpenTvAgentTools({ ...deps, turn }).find(tool => tool.name === 'opentv_list_models')!;
+  const preferred = 'opendesign:gpt-image-2.6-sunburst';
+  const alternate = 'opendesign:nano-banana-3';
+  const ids = ['opendesign:gpt-image-2', alternate, ...Array.from({ length: 8 }, (_, i) => 'opendesign:image-' + i), preferred];
+  const models = ids.map(id => ({
+    id, name: id, modality: 'image', providerId: 'opendesign-account', available: true,
+    supportedModes: ['text-to-image', 'image-to-image'], supportsReferenceImages: true,
+    capabilities: { imageProfiles: Array(80).fill({ aspectRatio: '9:16', resolution: '2K' }) },
+  }));
+  t.mock.method(deps.providers, 'listModels', async () => models);
+  await deps.providers.updateUserSettings({ defaultModels: { image: preferred } });
+  const raw = text(await list.execute({ modality: 'image' }, ctx));
+  const catalog = JSON.parse(raw);
+  assert.equal(catalog.totalCount, 11);
+  assert.equal(catalog.models.length, 11);
+  assert.ok(raw.length < 4096);
+  assert.equal(catalog.models[0].id, preferred);
+  assert.equal(catalog.models[0].isUserDefault, true);
+  assert.equal(catalog.models[0].supportsReferenceImages, true);
+  assert.deepEqual(catalog.models.map((m: { id: string }) => m.id), [preferred, ...ids.slice(0, -1)]);
+  assert.deepEqual(models.map(m => m.id), ids);
+  const unbound = JSON.parse(text(await tool('list_models').execute({ modality: 'image' }, ctx)));
+  assert.equal(unbound.truncated, true);
+  assert.deepEqual(unbound.models, catalog.models);
+  assert.equal(unbound.readMore, undefined);
+  const page = turn.progress.readPage(catalog.readMore);
+  assert.match(String(page.text), /imageProfiles/);
+  assert.equal(JSON.parse(text(await list.execute({ limit: 1 }, ctx))).models[0].id, preferred);
+  // A different settings file can use the same cached catalog without inheriting this default.
+  const other = await fixture(t);
+  t.mock.method(other.deps.providers, 'listModels', async () => models);
+  await other.deps.providers.updateUserSettings({ defaultModels: { image: alternate } });
+  const otherList = JSON.parse(text(await other.tool('list_models').execute({ modality: 'image' }, other.ctx)));
+  assert.equal(otherList.models[0].id, alternate);
+  assert.equal(otherList.models[0].isUserDefault, true);
+  assert.equal(otherList.models.filter((m: { isUserDefault?: boolean }) => m.isUserDefault).length, 1);
+  assert.equal(JSON.parse(text(await list.execute({ limit: 1 }, ctx))).models[0].id, preferred);
+  models.at(-1)!.available = false;
+  const filtered = JSON.parse(text(await list.execute({ limit: 1 }, ctx)));
+  assert.equal(filtered.models[0].id, ids[0]);
+  assert.ok(!filtered.models[0].isUserDefault);
+});
+
+test('director distinguishes automatic AtlasCloud presets from a deliberate choice in a mixed catalog', async t => {
+  const { deps, ctx, tool } = await fixture(t);
+  const { providers } = deps;
+  const preset = (await providers.getUserSettings()).defaultModels!.image!;
+  const cloud = 'opendesign:nano-banana-3';
+  const models = [cloud, preset].map((id, index) => ({
+    id, name: id, modality: 'image', providerId: index ? 'atlascloud' : 'opendesign-account', available: true,
+  }));
+  t.mock.method(providers, 'listModels', async () => models);
+  const list = async () => JSON.parse(text(await tool('list_models').execute({ modality: 'image' }, ctx))).models;
+  await providers.updateUserSettings({ defaultResolution: '1080p' });
+  assert.equal((await list())[0].id, cloud);
+  const legacy = (await providers.getUserSettings()).defaultModels!;
+  await providers.updateUserSettings({ defaultModels: { ...legacy, video: 'opendesign:custom' } });
+  assert.equal((await list()).some((m: { isUserDefault?: boolean }) => m.isUserDefault), false);
+  await providers.updateUserSettings({ defaultModels: { image: preset } });
+  const selected = (await list())[0];
+  assert.equal(selected.id, preset);
+  assert.equal(selected.isUserDefault, true);
+  assert.equal((await providers.getConfiguredModelDefaults()).video, 'opendesign:custom');
+  await providers.updateUserSettings({ defaultModels: { image: cloud } });
+  assert.equal((await list())[0].id, cloud);
 });

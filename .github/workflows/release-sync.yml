@@ -54,10 +54,10 @@ on:
         description: Windows percentage (0-100)
         type: string
       staging_percentage:
-        description: Updater rollout percentage (1-100). Empty starts new stable releases at 10% (100 for full); test builds and feeds_only promotions default to full.
+        description: Rollout (1-100). New stable and test releases default to 100%. Blank keeps confirmed stable percentages on ordinary retries. With feeds_only, blank promotes to 100%.
         type: string
       feeds_only:
-        description: Adjust active rollout or promote both feeds and all download links at 100%
+        description: Blank percentages promote to 100% and switch download links. Enter percentages to stay staged.
         default: false
         type: boolean
       rollback_to:
@@ -92,8 +92,12 @@ jobs:
     if: >-
       github.repository_id == '1496612577' && (inputs.dry_run || github.ref == 'refs/heads/main' ||
       (github.ref_type == 'tag' && github.ref_name == (github.event.release.tag_name || inputs.tag)))
-    # Real syncs write production R2 and send the Feishu card. Dry runs need no approval.
-    environment: ${{ !(inputs.dry_run || false) && 'desktop-production-release' || '' }}
+    # workflow_ref identifies the caller, including for a manual retry of desktop-release.
+    # Only that tag's release job has already gated sync. Direct dispatches and release events still need approval.
+    environment: >-
+      ${{ !inputs.dry_run &&
+          github.workflow_ref != format('{0}/.github/workflows/desktop-release.yml@refs/tags/{1}', github.repository, inputs.tag) &&
+          'desktop-production-release' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -176,11 +180,12 @@ jobs:
           FULL: ${{ steps.upload.outputs.full }}
         run: node scripts/release/verify-public.ts
 
-      - name: Refresh installer checksums without deleting GitHub assets
-        if: env.DRY_RUN == 'false' && env.POINTERS_ONLY != 'true' && steps.verify.outcome == 'success'
+      - name: Refresh installer checksums and retain stable installers after verification
+        if: env.DRY_RUN == 'false' && env.ROLLBACK_TO == '' && steps.upload.outputs.synced == 'true' && steps.verify.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           SYNCED: ${{ steps.upload.outputs.synced }}
+          VERIFIED: ${{ steps.verify.outcome }}
         run: node scripts/release/sync.ts notes
 
       - name: Preview unsigned Feishu card

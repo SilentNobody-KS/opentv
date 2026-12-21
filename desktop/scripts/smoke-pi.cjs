@@ -26,7 +26,7 @@ function smoke(executable, resources) {
       env: {
         PATH: '', HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home,
         LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
-        SystemRoot: process.env.SystemRoot, ELECTRON_RUN_AS_NODE: '1', OPENTV_TELEMETRY: '0',
+        SystemRoot: process.env.SystemRoot, ELECTRON_RUN_AS_NODE: '1', OPENTV_TELEMETRY: '0', DO_NOT_TRACK: '1',
       },
       // MCP starts its stdio transport on import. Give it EOF immediately.
       stdio: ['ignore', 'inherit', 'inherit'],

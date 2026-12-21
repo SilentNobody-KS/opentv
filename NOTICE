@@ -57,6 +57,9 @@ Separately licensed programs retain their own terms.
      does not grant rights to this executable. Local BYOK needs no sign-in.
 
 4. Standalone media programs (desktop packages):
+   - yt-dlp (standalone PyInstaller executable, GPL-3.0-or-later).
+     See app-server/resolver for licenses, third-party notices and the
+     source archive name accompanying this release.
    - FFmpeg and ffprobe 8.1.4 (LGPL-2.1-or-later), built with OpenH264
      2.7.0 (BSD-2-Clause) and zlib 1.4 (Zlib). For license texts, sources
      and build instructions see app-server/media in the app resources.

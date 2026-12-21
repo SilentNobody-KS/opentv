@@ -1,6 +1,17 @@
 import { BRAND } from '../../../shared/brand.ts';
 
 export const openskydiveZh = {
+  legacyTitle: '旧版本机语音服务',
+  legacyHint: '检查本机 8080–8085 端口。检查不会发送录音、屏幕或文本。仅在确认服务由你启动后才允许使用。',
+  legacyCheck: '检查服务',
+  legacyConfirm: '无法验证服务身份。允许后，此地址可接收录音、屏幕或文本。',
+  legacyUse: '允许使用',
+  legacyRemove: '撤销授权',
+  legacyEnabled: '已授权',
+  legacyRestart: '已保存，重启应用后生效。',
+  legacyOffline: '服务不可达。请启动服务后重新检查。',
+  legacyNone: '未发现可恢复的服务。请启动旧版服务后重新检查。',
+  legacyError: '无法检查或保存。请检查服务和配置目录的写入权限。',
   screenControlLabel: '操控屏幕',
   screenControlTip: '默认开启：实时识别画面并用专属光标精准点击，关闭则切回快捷直控',
   screenControlOn: '操控屏幕已开启',
@@ -78,6 +89,17 @@ export const openskydiveZh = {
 } as const;
 
 export const openskydiveEn = {
+  legacyTitle: 'Local voice services from older versions',
+  legacyHint: 'Check local ports 8080–8085 without sending audio, screen captures or text. Only allow services you started.',
+  legacyCheck: 'Check services',
+  legacyConfirm: 'Identity unverified. If allowed, this address may receive audio, screen captures or text.',
+  legacyUse: 'Allow service',
+  legacyRemove: 'Revoke access',
+  legacyEnabled: 'Allowed',
+  legacyRestart: 'Saved. Restart the app to use this service.',
+  legacyOffline: 'Service unreachable. Start the service and check again.',
+  legacyNone: 'No services found to restore. Start your previous service and check again.',
+  legacyError: 'Could not check or save. Check the service and write access to your settings folder.',
   screenControlLabel: 'Screen Control',
   screenControlTip: 'On by default: live vision + system cursor control; off uses fast shortcuts',
   screenControlOn: 'Screen control enabled',
@@ -282,7 +304,7 @@ export const voiceCompanionEn = {
   setup: 'Set up a model in Settings →',
   checking: 'Checking speech recognition…',
   microphone: 'Check microphone access',
-  unreachable: 'Check failed. Try again.',
+  unreachable: 'Speech service unreachable. Check the service and try again.',
 };
 
 export const voiceCompanionZh = {
@@ -291,7 +313,7 @@ export const voiceCompanionZh = {
   setup: '前往设置下载或配置 →',
   checking: '正在检查语音识别…',
   microphone: '请检查麦克风和录音权限',
-  unreachable: '无法检查语音识别，请重试',
+  unreachable: '语音服务不可达，请检查服务后重试',
 };
 
 export const voiceCompanionJa = {
@@ -300,7 +322,7 @@ export const voiceCompanionJa = {
   setup: '設定でダウンロード・設定 →',
   checking: '音声認識を確認中…',
   microphone: 'マイクのアクセス権を確認',
-  unreachable: '確認できません。再試行してください',
+  unreachable: '音声サービスに接続できません。もう一度お試しください。',
 };
 
 export const voiceCompanionKo = {
@@ -309,5 +331,5 @@ export const voiceCompanionKo = {
   setup: '설정에서 다운로드 또는 구성 →',
   checking: '음성 인식 확인 중…',
   microphone: '마이크 권한을 확인하세요',
-  unreachable: '확인 실패. 다시 시도하세요.',
+  unreachable: '음성 서비스에 연결할 수 없습니다. 다시 시도하세요.',
 };

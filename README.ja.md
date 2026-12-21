@@ -36,6 +36,7 @@
 - 🎬 **210+ ヒット作のワークフローをワンクリックでリミックス。** 210+ 種のショートドラマ、モーションコミック、デジタルヒューマン広告、A/B 比較テンプレートを標準搭載。キャラ・画風・ボイス・多言語吹き替えを数分で差し替え可能。
 - 🌍 **1 本作って世界中で収益化：** 🎨 制作 → 🗣️ 多言語展開 → 💰 グローバル配信。**MiniMax H3**、**HappyWan**、**MAGI-2**、**Nano Banana 3** で 1/10 コストで完成させた 1 つの絵コンテから、日・英・韓・西の多言語吹き替え＆リップシンクを一括生成し、**BUMP・Million・ReelShort・DramaBox・PineDrama・Vigloo・TikTok・Instagram Reels** へ同時配信。
 - 💻 **ローカルファースト＆並列制限なし。** 透過的なローカルフォルダ管理＋ネイティブ Electron デスクトップアプリ。**ログイン不要の 100% BYOK**（631+ モデル）に対応し、**[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ja)** での一括利用も可能です。
+- 🎥 **[Seedance 2.6 が OpenTV に登場 · デスクトップ版で最大 85.7% お得に](https://open-design.ai/ja/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_ja)** — Pro 以上なら月払い・年払いともに、Seedance 2.6 での動画生成が 7 日間半額になります。OpenTV デスクトップ版の Ultra 年払い（初年度は月額 200 ドル）でマルチモーダル枠を使い切ると、720p 動画は 公式料金より最大 85.7% お得です。 [公式サイトの特典 · 年払い最大 60% オフ · DeepSeek が使える Go は初月 8 ドル](https://open-design.ai/ja/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_ja)
 
 <a id="workspace"></a>
 

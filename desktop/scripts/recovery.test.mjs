@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { registerHooks } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -638,4 +640,74 @@ test('a storage retry still consumes the initial project target exactly once', a
   await settle();
   assert.equal(f.win.url, f.started.appUrl + '/projects/test-project/canvas');
   assert.equal(consumed, 1);
+});
+
+test('legacy renderer discovery degrades safely when storage hints are unavailable', async t => {
+  const view = 'export class WebContentsView { constructor({webPreferences}) { this.webContents = webPreferences.session.page; } }';
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      return name === 'electron' ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(view) } : next(name, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { migrateRendererStorage } = await import('../src/renderer-storage.ts');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-renderer-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+
+  for (const scenario of ['directory unavailable', 'one unreadable file', 'compacted', 'preferred hidden', 'dated third port']) {
+    await t.test(scenario, async () => {
+      const profile = path.join(root, scenario);
+      const dir = path.join(profile, 'Local Storage', 'leveldb');
+      await mkdir(path.dirname(dir), { recursive: true });
+      if (scenario === 'directory unavailable') {
+        await writeFile(dir, 'not a directory');
+      } else {
+        await mkdir(dir);
+        if (scenario === 'one unreadable file') await mkdir(path.join(dir, '000001.log'));
+        const ports = scenario === 'preferred hidden' ? [41730] : [41730, 49201, 49202];
+        // Only origin keys survive in the synthetic table, without WAL timestamps.
+        await writeFile(path.join(dir, '000002.ldb'), ports.map(p => '_http://127.0.0.1:' + p + '\0').join(''));
+        if (scenario === 'dated third port') {
+          await writeFile(path.join(dir, '000003.log'), 'META:http://127.0.0.1:49202\x0b\x08\x80\x80\x80\x80\x80\x80\x80\x17', 'latin1');
+        }
+      }
+
+      const stores = {
+        41730: { draft: 'old default', setting: 'default only' },
+        49201: { draft: 'new preferred' },
+        49202: { extra: 'other readable file' },
+        36881: {},
+      };
+      if (scenario === 'dated third port') stores[49202].draft = 'dated';
+      let origin;
+      const page = {
+        loadURL(_url, options) { origin = new URL(options.baseURLForDataURL); },
+        executeJavaScript(code) {
+          const store = stores[origin.port];
+          const storage = Object.assign(Object.create({
+            getItem(key) { return this[key] ?? null; },
+            setItem(key, value) { this[key] = value; },
+          }), store);
+          const result = runInNewContext(code, { origin: origin.origin, localStorage: storage });
+          Object.assign(store, storage);
+          return result;
+        },
+        close() {},
+      };
+      const session = {
+        page, storagePath: profile, flushStorageData() {},
+        clearStorageData({ origin }) { stores[new URL(origin).port] = {}; },
+      };
+      await migrateRendererStorage(session, 'http://127.0.0.1:36881', true, 49201);
+      if (scenario === 'dated third port') {
+        assert.equal(stores[36881].draft, 'dated');
+        assert.equal(stores[49201].draft, 'new preferred', 'an undated alternative remains available');
+      } else {
+        assert.equal(stores[36881].draft, 'new preferred');
+      }
+      assert.equal(stores[36881].setting, 'default only');
+      assert.equal(stores[41730].draft, 'old default', 'do not retire an unresolved conflict');
+      if (scenario === 'one unreadable file') assert.equal(stores[36881].extra, 'other readable file');
+    });
+  }
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as planeCli from '../scripts/ci/preview-plane.ts';
@@ -332,7 +333,8 @@ test('only a successful Windows scope check justifies a skipped job in the evide
 
 test('resolve the official Windows Plane shim and pass JSON to the native executable intact', t => {
   const dir = mkdtempSync(join(tmpdir(), 'plane test '));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Windows can briefly retain the executable image after the child exits.
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   const bin = join(dir, 'plane.exe');
   const shimDir = mkdtempSync(join(dir, 'bin'));
   const shim = join(shimDir, 'plane.cmd');

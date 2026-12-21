@@ -21,7 +21,7 @@ import { withProviderConfigLock } from '../../server/providers/config-lock.ts';
 import { readConfigBytes, writePrivateConfig } from '../../server/providers/private-config.ts';
 import path from 'node:path';
 
-const VALID_ENGINES = new Set(['freevideo', 'comfyui', 'sglang', 'h3c', 'h3-ncnn']);
+const VALID_ENGINES = new Set(['freevideo', 'comfyui', 'sglang', 'tela', 'h3c', 'h3-ncnn']);
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8188';
 const PROVIDER_ID = 'local-minimax-h3';
 
@@ -37,6 +37,7 @@ function parseArgs(argv) {
   let h3ncnnRoughMode = '';
   let h3ncnnSteps = '';
   let name = 'Local MiniMax H3 (Free)';
+  let apiKey = '';
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -63,11 +64,13 @@ function parseArgs(argv) {
       h3ncnnSteps = argv[++i].trim();
     } else if (arg === '--name' && argv[i + 1]) {
       name = argv[++i].trim();
+    } else if (arg === '--api-key' && argv[i + 1]) {
+      apiKey = argv[++i].trim();
     } else if (arg === '--json') {
       json = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: register-h3.mjs --base-url <url> --engine <freevideo|comfyui|sglang|h3c|h3-ncnn> [--config <path>] [--h3c-bin <path>] [--h3c-model-dir <path>] [--h3ncnn-bin <path>] [--h3ncnn-model-dir <path>] [--h3ncnn-lora <path>] [--h3ncnn-rough-mode <0-3>] [--h3ncnn-steps <n>] [--json]',
+        'Usage: register-h3.mjs --base-url <url> --engine <freevideo|comfyui|sglang|tela|h3c|h3-ncnn> [--api-key <key>] [--config <path>] [--h3c-bin <path>] [--h3c-model-dir <path>] [--h3ncnn-bin <path>] [--h3ncnn-model-dir <path>] [--h3ncnn-lora <path>] [--h3ncnn-rough-mode <0-3>] [--h3ncnn-steps <n>] [--json]',
       );
       process.exit(0);
     }
@@ -84,6 +87,8 @@ function parseArgs(argv) {
       baseUrl = `h3ncnn://${h3ncnnModelDir}`;
     } else if (engine === 'sglang') {
       baseUrl = 'http://127.0.0.1:30000';
+    } else if (engine === 'tela') {
+      baseUrl = 'http://127.0.0.1:8765';
     } else {
       baseUrl = DEFAULT_BASE_URL;
     }
@@ -101,6 +106,7 @@ function parseArgs(argv) {
     h3ncnnRoughMode,
     h3ncnnSteps,
     name: name || 'Local MiniMax H3 (Free)',
+    apiKey,
     json,
   };
 }
@@ -137,6 +143,7 @@ async function register(opts, assertLocked) {
     name: opts.name,
     enabled: true,
     baseUrl: opts.baseUrl,
+    ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
     defaultVideoModel: prev?.defaultVideoModel || 'local/minimax-h3-fl2va',
     defaultImageModel: prev?.defaultImageModel || 'local/minimax-h3-image',
     notes: buildNotes(opts),

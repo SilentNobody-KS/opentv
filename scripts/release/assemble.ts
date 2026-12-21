@@ -33,9 +33,9 @@ async function checkUpdate(dir: string, name: string, version: string, payload: 
   return { primary, releaseDate: update.releaseDate };
 }
 
-type Options = { tag: string; prerelease: boolean; dryRun: boolean };
+type Options = { tag: string; prerelease: boolean; dryRun: boolean; resolverSources?: () => string };
 
-export async function assemble(source: string, output: string, { tag, prerelease, dryRun }: Options) {
+export async function assemble(source: string, output: string, { tag, prerelease, dryRun, resolverSources }: Options) {
   const version = versionOf(tag);
   if (!prerelease && version.includes('-')) throw new Error('Prerelease versions require the test channel');
   let candidatePrefix: string | undefined;
@@ -94,6 +94,14 @@ export async function assemble(source: string, output: string, { tag, prerelease
       const bom = JSON.parse(readFileSync(join(dir, name), 'utf8'));
       if (bom.bomFormat !== 'CycloneDX' || bom.metadata?.component?.version !== version || !bom.components?.length) {
         throw new Error(`Invalid SBOM: ${name}`);
+      }
+      // Historical candidates did not ship the resolver. Never publish a new
+      // candidate that declares it without the matching source download.
+      if (!assets.has('resolver-sources.tar') && bom.components.some((item: { name: string }) => item.name === 'yt-dlp')) {
+        const archive = resolverSources?.();
+        const stat = archive && lstatSync(archive);
+        if (!archive || !stat || !stat.isFile() || !stat.size) throw new Error('Missing resolver-sources.tar');
+        assets.set('resolver-sources.tar', archive);
       }
     }
 

@@ -159,6 +159,7 @@ test('Windows toast registration and NSIS use the same channel-specific Start Me
     await builder.validateConfig();
     const win = new WinPackager(builder);
     assert.equal(win.appInfo.productName, name);
+    assert.equal(win.appInfo.description, name, 'NSIS APP_DESCRIPTION follows the channel');
     assert.equal(builder.config.nsis.shortcutName, name);
     assert.equal(win.appInfo.productFilename, BRAND.internal.winExecutableName);
   }
@@ -443,19 +444,21 @@ test('package preflight checks platform and requires nonempty third-party licens
   const root = await fixture(t, 'check-media.cjs');
   const check = require(path.join(root, 'scripts', 'check-media.cjs'));
   const target = { electronPlatformName: 'linux', arch: require('electron-builder').Arch.x64 };
-  assert.throws(() => check(target), /Missing desktop media tools.*npm --prefix desktop run media/);
+  await assert.rejects(check(target), /Missing desktop media tools.*npm --prefix desktop run media/);
   await mkdir(path.join(root, '.media'));
   const marker = path.join(root, '.media', 'platform');
   await writeFile(marker, 'darwin-arm64');
-  assert.throws(() => check(target), /darwin-arm64.*linux-x64/);
+  await assert.rejects(check(target), /darwin-arm64.*linux-x64/);
   await writeFile(marker, 'linux-x64\n');
-  assert.throws(() => check(target), /THIRD_PARTY_LICENSES/);
+  await assert.rejects(check(target), /THIRD_PARTY_LICENSES/);
   await mkdir(path.join(root, '.stage'));
   const licenses = path.join(root, '.stage', 'THIRD_PARTY_LICENSES');
   await writeFile(licenses, '  ');
-  assert.throws(() => check(target), /Empty THIRD_PARTY_LICENSES/);
+  await assert.rejects(check(target), /Empty THIRD_PARTY_LICENSES/);
   await writeFile(licenses, 'MIT License');
-  check(target);
+  await writeFile(path.join(root, 'scripts', 'stage-resolver.mjs'),
+    "export function stageResolver(platform, arch) { if (platform !== 'linux' || arch !== 'x64') throw new Error('Wrong target'); }");
+  await check(target);
 });
 
 test('a corrupt download never reaches the cache and the next run retries',
@@ -546,6 +549,16 @@ test('external source maps and deterministic Debug IDs stay separate from instal
   for (const from of ['.stage', '../web/dist']) {
     assert.ok(config.extraResources.find(entry => entry.from === from).filter.includes('!**/*.map'));
   }
+});
+
+test('NSIS refreshes only retained shortcuts owned by this installation', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const install = hook.split('!macro customInstall')[1].split('!macroend')[0];
+  assert.match(install, /\$\{If\} \$keepShortcuts == "true"\s+!insertmacro refreshShortcut "\$newStartMenuLink"\s+!insertmacro refreshShortcut "\$newDesktopLink"/);
+  const refresh = hook.split('!macro refreshShortcut link')[1].split('!macroend')[0];
+  assert.match(refresh, /IShellLink::GetPath[\s\S]*== "\$appExe"[\s\S]*IShellLink::GetDescription/);
+  assert.match(refresh, /IShellLink::SetDescription.*\$\{APP_DESCRIPTION\}[\s\S]*IPersistFile::Save/);
+  assert.doesNotMatch(refresh, /CreateShortCut|Delete |SetPath|SetArguments/);
 });
 
 test('NSIS preflights the selected directory and silent upgrades before the old uninstaller runs', async () => {
@@ -642,6 +655,8 @@ test('NSIS compiles the x64 space check for paths with spaces and a separate sta
     input: `
       Unicode true
       OutFile "${dir}/space-probe.exe"
+      !define APP_DESCRIPTION "${BRAND.displayName}"
+      Var appExe
       !define APP_ID io.opentv.desktop
       !define APP_FILENAME OpenTV
       !define INSTALL_REGISTRY_KEY "Software\\Test"
@@ -671,6 +686,8 @@ test('NSIS compiles the x64 space check for paths with spaces and a separate sta
         !insertmacro customInit
       FunctionEnd
       Section
+        StrCpy $appExe "$INSTDIR\\OpenTV.exe"
+        !insertmacro refreshShortcut "$DESKTOP\\OpenTV.lnk"
         Call preserveInstallLocation
         Call checkInstallSpace
         DetailPrint "$previousUserInstall"
@@ -711,6 +728,7 @@ test('NSIS expands matching install and uninstall commands for each channel', t 
       cwd: path.join(import.meta.dirname, '../build'), encoding: 'utf8',
       input: `
         !define APP_ID "${id}"
+        !define APP_DESCRIPTION "${suffix ? BRAND.candidateDisplayName : BRAND.displayName}"
         !define APP_FILENAME OpenTV
         !define APP_EXECUTABLE_FILENAME OpenTV.exe
         !define isUpdated '\${Silent}'
@@ -1025,4 +1043,66 @@ test('the Windows sidecar replaces explicit directory grants and rejects reparse
         [int]$rules[0].InheritanceFlags -ne 3) { throw 'Expected a private inheritable grant' }
   `], { env: { ...process.env, PRIVATE_DIR: dir }, encoding: 'utf8' });
   assert.equal(check.status, 0, check.stderr);
+});
+
+test('resolver staging retries transient failures and only caches verified bytes', async t => {
+  const { resolverFile } = await import('./stage-resolver.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'resolver-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bytes = Buffer.from('asset');
+  const pin = { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const get = download => resolverFile(root, 'https://example.invalid', pin, download);
+  await assert.rejects(get(async () => new Response('other')), /digest mismatch/);
+  await assert.rejects(get(async () => new Response('too long')), /Oversized/);
+  await assert.rejects(get(async () => new Response(null, { status: 404 })), /404/);
+  assert.deepEqual(await readdir(root), []);
+  let calls = 0;
+  const actual = await get(async () => ++calls === 1 ? new Response(null, { status: 503 }) : new Response(bytes));
+  assert.equal(calls, 2);
+  assert.deepEqual(actual, bytes);
+  assert.deepEqual(await readdir(root), [pin.sha256]);
+  assert.deepEqual(await get(() => assert.fail('cache miss')), bytes);
+});
+
+test('macOS resolver restores only matching Python aliases and signs canonical binaries', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { restoreFramework, verifyMacResolver } = await import('./mac-resolver.mjs');
+  const { darwin, darwinDesktop } = JSON.parse(await readFile(new URL('../../shared/yt-dlp.json', import.meta.url)));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'resolver framework '));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const internal = path.join(root, '_internal');
+  const framework = path.join(internal, 'Python.framework');
+  const versions = path.join(framework, 'Versions');
+  const version = path.join(versions, darwinDesktop.pythonVersion);
+  for (const dir of [version, path.join(versions, 'Current'), framework]) {
+    await mkdir(path.join(dir, 'Resources'), { recursive: true });
+    await writeFile(path.join(dir, 'Resources/Info.plist'), 'metadata');
+    await writeFile(path.join(dir, 'Python'), 'runtime');
+  }
+  await writeFile(path.join(internal, 'Python'), 'other');
+  await assert.rejects(restoreFramework(internal), /Unexpected Python framework copy/);
+  assert.equal(await readFile(path.join(internal, 'Python'), 'utf8'), 'other');
+  await writeFile(path.join(internal, 'Python'), 'runtime');
+  await restoreFramework(internal);
+  assert.equal(await readFile(path.join(internal, 'Python'), 'utf8'), 'runtime');
+  assert.equal(await readFile(path.join(framework, 'Resources/Info.plist'), 'utf8'), 'metadata');
+  await assert.rejects(verifyMacResolver(root, 'test', () => assert.fail()), /library set/);
+  const expected = [path.join(root, darwin.name), path.join(version, 'Python')];
+  for (let i = 1; i < darwinDesktop.libraryCount; i++) {
+    const file = path.join(internal, i === 1 ? 'libssl.dylib' : 'module-' + i + '.so');
+    await writeFile(file, 'fixture');
+    expected.push(file);
+  }
+  const signed = [];
+  await verifyMacResolver(root, 'test', (program, args) => {
+    if (program === '/usr/bin/codesign') {
+      assert.deepEqual(args.slice(0, -1), ['--verify', '--strict', '-R=test']);
+      signed.push(args.at(-1));
+    }
+  });
+  assert.deepEqual(signed.sort(), expected.sort());
+  await assert.rejects(verifyMacResolver(root, 'test', (program, args) => {
+    if (program.endsWith('codesign') && args.at(-1).endsWith('libssl.dylib')) throw new Error('wrong team');
+  }), /wrong team/);
 });

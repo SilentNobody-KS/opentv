@@ -5,20 +5,24 @@ import type { RegisterRemakeRoutesOptions } from './routes.ts';
 // One service pair per server, shared by Studio and MCP even on concurrent first requests.
 export function lazyRemake(options: RegisterRemakeRoutesOptions, onFailure: (error: unknown) => void) {
   async function create() {
-    const [{ registerRemakeRoutes }, { RemakeService }, { AdaptService }] = await Promise.all([
-      import('./routes.ts'), import('./service.ts'), import('./adapt.ts'),
+    const [{ registerRemakeRoutes }, { RemakeService }, { AdaptService }, { LinkPreviews }] = await Promise.all([
+      import('./routes.ts'), import('./service.ts'), import('./adapt.ts'), import('./link-preview.ts'),
     ]);
     const { store, providers, tracker } = options;
     const remakeService = new RemakeService(store, providers, tracker, onFailure);
     const adaptService = new AdaptService(store, providers, remakeService, { tracker });
     const app = new Hono();
-    registerRemakeRoutes(app, { ...options, remakeService, adaptService });
-    return { app, adaptService };
+    const previews = options.hosted ? undefined : new LinkPreviews();
+    registerRemakeRoutes(app, { ...options, previews, remakeService, adaptService });
+    return { app, adaptService, previews };
   }
   let services: ReturnType<typeof create> | undefined;
-  return () => services ??= create().catch(error => {
+  const load = () => services ??= create().catch(error => {
     services = undefined;
     throw error;
+  });
+  return Object.assign(load, {
+    async close() { await (await services)?.previews?.close(); },
   });
 }
 

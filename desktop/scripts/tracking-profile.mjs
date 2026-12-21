@@ -4,13 +4,23 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { resolveIsolatedDesktopHome, resolveOpenTvConfigPath } from '../../server/config-path.ts';
-import { OpenTvTrackingClient } from '../../server/tracking.ts';
 
 export function testTrackingProfile(desktopFixture) {
   test('desktop tracking IPC uses the selected profile identity and consent on the prod API', async t => {
     const home = await mkdtemp(join(tmpdir(), 'opentv profile '));
     t.after(() => rm(home, { recursive: true, force: true }));
+    // The desktop fixture's module mocks do not reach the server tracker.
+    // Bind its API at build time too, even when the preview job selects Test API.
+    const outfile = join(home, 'tracking.mjs');
+    await build({
+      entryPoints: [fileURLToPath(new URL('../../server/tracking.ts', import.meta.url))],
+      outfile, bundle: true, platform: 'node', format: 'esm',
+      define: { __OPENTV_DESKTOP_ENV__: JSON.stringify({ environment: 'prod' }) },
+    });
+    const { OpenTvTrackingClient } = await import(pathToFileURL(outfile).href);
     const stable = join(home, '.opentv');
     const isolated = join(stable, 'desktop-candidate', 'prod');
     await mkdir(isolated, { recursive: true });
@@ -30,7 +40,7 @@ export function testTrackingProfile(desktopFixture) {
         '../../server/config-path.ts': { resolveIsolatedDesktopHome: env => resolveIsolatedDesktopHome(env, home) },
         './desktopTracking.ts': {
           createDesktopTracker(_root, _version, candidateHome) {
-            const configFilePath = resolveOpenTvConfigPath({ candidateHome, homedir: home, env: {} });
+            const configFilePath = resolveOpenTvConfigPath({ candidateHome, homedir: home, apiEnv: 'prod', env: {} });
             const tracker = new OpenTvTrackingClient({
               configFilePath, env: {}, forceAllowInTests: true, environment: 'test', endpoint: 'http://127.0.0.1:1',
             });

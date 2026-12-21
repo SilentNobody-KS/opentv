@@ -1,5 +1,9 @@
 import { buildAssetUrl } from '@shared/asset-urls';
 import type {
+  InteractiveSharePublishRequest, InteractiveSharePublishResponse,
+  InteractiveShareStatusResponse, InteractiveShareUnpublishResponse,
+} from '@shared/interactive-share';
+import type {
   InteractiveExportOptions, InteractiveExportSummary, InteractiveStoryDocument, InteractiveStorySummary,
   InteractiveTemplateMeta, MediaSwapReport, SimulationRequest, SimulationResult, StoryAspectRatio,
   StoryBatchGenerateRequest, StoryBatchGenerateResult, StoryCanvasLinkRequest, StoryCanvasLinkResult,
@@ -53,7 +57,7 @@ async function request(path: string, method: string, body?: unknown, signal?: Ab
   const failure = await response.json().catch(() => null);
   const message = typeof failure?.error === 'string' ? failure.error
     : failure?.error?.message || failure?.message || `HTTP ${response.status}`;
-  if (response.status === 422 && failure?.validation && path.endsWith('/export')) {
+  if (response.status === 422 && failure?.validation && (path.endsWith('/export') || path.endsWith('/share'))) {
     throw new InteractiveExportBlockedError(failure.validation, message);
   }
   throw new Error(message);
@@ -168,4 +172,10 @@ export const interactiveApi = {
     const filename = attachmentName(response.headers.get('Content-Disposition') || '', summary?.filename || `${storyId}.${opts.format}`);
     return { blob: await response.blob(), filename, summary };
   },
+  getShareStatus: (projectId: string, storyId: string, opts?: { refresh?: boolean }) =>
+    json<InteractiveShareStatusResponse>(`${item(projectId, storyId)}/share${opts?.refresh ? '?refresh=1' : ''}`),
+  publishShare: (projectId: string, storyId: string, req: InteractiveSharePublishRequest = {}) =>
+    json<InteractiveSharePublishResponse>(`${item(projectId, storyId)}/share`, 'POST', req),
+  unpublishShare: (projectId: string, storyId: string) =>
+    json<InteractiveShareUnpublishResponse>(`${item(projectId, storyId)}/share`, 'DELETE'),
 };

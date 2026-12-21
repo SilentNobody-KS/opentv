@@ -3,8 +3,9 @@ import { projectArchiveExtension } from '../../shared/asset-drop.ts';
 import { eventBus } from '../events.ts';
 import { withJobSignal } from '../child-processes.ts';
 import { randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { mkdtemp, open, readdir, rm, rmdir, stat } from 'node:fs/promises';
+import { once } from 'node:events';
+import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
+import { mkdtemp, readdir, rm, rmdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -180,6 +181,7 @@ export class HttpJobs {
   private active = new Set<AbortController>();
   private activeNodes = new Set<AbortController>();
   private archiveBytes = 0;
+  private downloads = new Set<ReadStream>();
   private deleting = new Set<Promise<void>>();
   private closed = false;
 
@@ -376,12 +378,13 @@ export class HttpJobs {
     }
   }
 
-  async download(job: WorkflowJob, range?: string) {
+  async download(job: WorkflowJob, request: Request) {
     const archive = this.archives.get(job.id);
     if (!archive || job.projectId !== archive.projectId || job.status !== 'completed') {
       return new Response('Archive not found', { status: 404 });
     }
     const { size, directory, filename } = archive;
+    const range = request.headers.get('range');
     const part = range ? byteRange(range, size) : undefined;
     const headers = new Headers({
       'Accept-Ranges': 'bytes',
@@ -395,17 +398,39 @@ export class HttpJobs {
     }
     if (part) headers.set('Content-Range', `bytes ${part.start}-${part.end}/${size}`);
     headers.set('Content-Length', String(part ? part.end - part.start + 1 : size));
-    const file = await open(filePath(directory), 'r').catch(() => null);
-    if (!file) return new Response('Archive not found', { status: 404 });
-    return new Response(Readable.toWeb(file.createReadStream(part)) as ReadableStream, {
-      status: part ? 206 : 200, headers,
-    });
+    const status = part ? 206 : 200;
+    if (request.method === 'HEAD') return new Response(null, { status, headers });
+
+    // Track the stream before the asynchronous open, including client disconnects.
+    const stream = createReadStream(filePath(directory), part);
+    this.downloads.add(stream);
+    stream.once('close', () => this.downloads.delete(stream));
+    try {
+      await once(stream, 'open');
+    } catch {
+      return new Response('Archive not found', { status: 404 });
+    }
+    return new Response(Readable.toWeb(stream, { strategy: { highWaterMark: 2 } }) as ReadableStream, { status, headers });
   }
 
-  async close() {
+  private async closeDownloads() {
+    // Socket close can precede the file descriptor closing on cancellation.
+    // Windows cannot remove the archive directory until the final handle closes.
+    await Promise.all([...this.downloads].map(stream => new Promise<void>(resolve => {
+      stream.once('close', resolve);
+      stream.destroy();
+    })));
+  }
+
+  async close(stopped = Promise.resolve()) {
     this.closed = true;
     for (const controller of this.active) controller.abort();
-    this.executor.close();
-    await Promise.all(this.deleting);
+    try {
+      // Abort work immediately, but keep completed jobs available to accepted GETs
+      // until HTTP drains and the last archive reader releases its handle.
+      await this.executor.close(stopped.finally(() => this.closeDownloads()));
+    } finally {
+      await Promise.all(this.deleting);
+    }
   }
 }

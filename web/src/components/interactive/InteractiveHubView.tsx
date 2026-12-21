@@ -1,3 +1,4 @@
+import { getInteractiveShareCopy } from '@/i18n/interactive-share';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
@@ -11,9 +12,13 @@ import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiUploadLine from 'open-design-ui/icons/upload-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
+import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
+import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import { INTERACTIVE_TEMPLATES } from '@shared/interactive-templates';
-import type { InteractiveStorySummary, InteractiveTemplateMeta } from '@shared/interactive-types';
+import type { InteractiveStoryDocument, InteractiveStorySummary, InteractiveTemplateMeta } from '@shared/interactive-types';
+import { InteractiveShareModal } from './InteractiveShareModal';
+import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { interactiveApi } from '@/api/interactive';
 import { productMediaUrl } from '@/api/transport';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
@@ -165,7 +170,9 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
 
 export function InteractiveHubView() {
   const locale = useAppStore(state => state.locale);
+  const standalone = useAppStore(state => state.standalone);
   const { hub, isZh: zh } = getInteractiveStudioCopy(locale);
+  const shareCopy = getInteractiveShareCopy(locale);
   const projects = useAppStore(state => state.projects);
   const activeProjectId = useAppStore(state => state.activeProjectId);
   const createProject = useAppStore(state => state.createProject);
@@ -176,6 +183,7 @@ export function InteractiveHubView() {
   const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(INTERACTIVE_TEMPLATES);
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
   const [creatingTemplateId, setCreatingTemplateId] = useState<string | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ projectId: string; story: InteractiveStoryDocument } | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -250,7 +258,12 @@ export function InteractiveHubView() {
     }
   }
   function create(body: Parameters<typeof interactiveApi.createStory>[1]) {
-    trackUiClick('interactive', 'create_story', { option_value: body.mode, trigger: 'hub' });
+    const trackedTemplateId = body.templateId ? normalizeTrackingTemplateId(body.templateId, true) : undefined;
+    trackUiClick('interactive', 'create_story', {
+      option_value: body.mode,
+      ...(trackedTemplateId ? { template_id: trackedTemplateId } : {}),
+      trigger: 'hub',
+    });
     void run(async () => {
       setCreatingTemplateId(body.templateId ?? null);
       let ownerId: string | null = null;
@@ -292,11 +305,55 @@ export function InteractiveHubView() {
               <Badge dot variant={item.publishable ? 'success' : 'warning'} />
               {item.publishable ? hub.ready
                 : item.errorCount ? hub.issues(item.errorCount) : hub.reviewNeeded}
+              {standalone && item.share?.status === 'published' && (
+                <span data-testid={`interactive-shared-badge-${item.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
+                  <Badge dot variant="success" />
+                  {typeof item.share.plays === 'number'
+                    ? shareCopy.sharedWithPlays(item.share.plays)
+                    : shareCopy.sharedBadge}
+                </span>
+              )}
             </span>
             <div style={row}>
               <Button size="sm" disabled={busy} onClick={() => open(item.projectId, item.id)}>{hub.edit}</Button>
               <Button size="sm" variant="secondary" icon={<RiPlayFill />} disabled={busy} data-testid={`interactive-play-${item.id}`}
                 onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</Button>
+              {standalone && <IconButton
+                variant="ghost"
+                icon={<RiShareForwardLine />}
+                disabled={busy}
+                aria-label={shareCopy.manageShare}
+                title={shareCopy.manageShare}
+                data-testid={`interactive-share-${item.id}`}
+                onClick={() => void run(async () => {
+                  trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'open', trigger: 'hub' });
+                  const loaded = await interactiveApi.getStory(item.projectId, item.id);
+                  setShareTarget({ projectId: item.projectId, story: loaded.story });
+                })}
+              />}
+              {standalone && item.share?.status === 'published' && item.share.url && (
+                <IconButton
+                  variant="ghost"
+                  icon={<RiFileCopyLine />}
+                  disabled={busy}
+                  aria-label={shareCopy.copyQuickLink}
+                  title={shareCopy.copyQuickLink}
+                  data-testid={`interactive-copy-share-${item.id}`}
+                  onClick={() => {
+                    const url = item.share?.url;
+                    if (!url) return;
+                    trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'copy', trigger: 'hub' });
+                    if (!navigator.clipboard?.writeText) {
+                      pushToast(shareCopy.copyFailed, 'error');
+                      return;
+                    }
+                    void navigator.clipboard.writeText(url).then(
+                      () => pushToast(shareCopy.copied, 'success'),
+                      () => pushToast(shareCopy.copyFailed, 'error'),
+                    );
+                  }}
+                />
+              )}
               <IconButton variant="ghost" icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
                 data-testid={`interactive-delete-${item.id}`} onClick={() => {
                   if (!window.confirm(hub.confirmDelete(item.title))) return;
@@ -402,6 +459,37 @@ export function InteractiveHubView() {
           </section>
         </div>
       </div>
+      {standalone && shareTarget && (
+        <InteractiveShareModal
+          projectId={shareTarget.projectId}
+          story={shareTarget.story}
+          locale={locale}
+          hasUnsavedEdits={false}
+          onSaveBeforeShare={async () => true}
+          onFocusIssue={() => open(shareTarget.projectId, shareTarget.story.id)}
+          onStatusChange={next => {
+            setStories(previous => previous?.map(entry => (
+              entry.projectId === shareTarget.projectId && entry.id === shareTarget.story.id
+                ? {
+                    ...entry,
+                    share: next.active
+                      ? {
+                          status: next.active.status,
+                          url: next.active.url,
+                          version: next.active.version,
+                          freshness: next.freshness,
+                          plays: next.active.stats?.plays,
+                          uniquePlayers: next.active.stats?.uniquePlayers,
+                          updatedAt: next.active.updatedAt,
+                        }
+                      : undefined,
+                  }
+                : entry
+            )));
+          }}
+          onClose={() => setShareTarget(null)}
+        />
+      )}
     </div>
   );
 }

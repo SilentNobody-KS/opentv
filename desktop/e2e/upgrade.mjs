@@ -1,3 +1,4 @@
+import { telemetryEnv, telemetryOff, verifyConsent, verifyTelemetry } from '../scripts/smoke-telemetry.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { launchPackaged } from './launch.mjs';
 import {
   backgroundCheck, baselineInfo, canUseMacDialogs, chooseDialog, macUpgradeMode, stageMacUpdate,
-  stageUpdate, stagedInstaller, verifyShipIt, waitForUpgradeExit,
+  stageUpdate, stagedInstaller, verifyShipIt, waitForUpgradeExit, windowsInstalledVersion,
 } from './upgrade-driver.mjs';
 import { serveUpdate, versionParts } from './feed.mjs';
 import { alive } from './fixture.mjs';
@@ -16,8 +17,8 @@ import { windowAction as macWindowAction, windowTool } from './window.mjs';
 import { installation, reports, seedProject, verifyProject, win } from './install.mjs';
 
 const [baseline, candidateDir, requestedMode = 'restart'] = process.argv.slice(2);
-assert.ok(['restart', 'quit'].includes(requestedMode));
-// This driver exercises GitHub Latest (stable) against a production stable candidate.
+assert.ok(['restart', 'quit'].includes(requestedMode) || (win && requestedMode === 'startup'));
+// Startup needs a baseline built with the recovery code and a newer signed candidate.
 const installed = baselineInfo(basename(baseline));
 const previous = installed.version;
 versionParts(previous);
@@ -35,7 +36,7 @@ const runtime = join(state, 'runtime.json');
 const projects = join(homedir(), 'OpenTVProjects');
 for (const path of [state, projects]) assert.ok(!existsSync(path), 'Restore the clean OS user snapshot first');
 const feed = await serveUpdate(candidateDir, previous, { oldDirectory: dirname(baseline), work, packaged: true, stableOnly: true });
-const env = { ...process.env, OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository' };
+const env = { ...process.env, ...telemetryEnv, OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository' };
 for (const key of ['OPENTV_HOME', 'OPENTV_CONFIG_PATH', 'OPENTV_RUNTIME_PATH', 'OPENTV_PROJECTS_DIR']) delete env[key];
 const options = {
   env, timeout: 60_000,
@@ -49,9 +50,12 @@ async function windowAction(action, pid) {
 }
 
 function installedVersion(bundle = target.root) {
-  if (win) return execFileSync('pwsh', ['-NoProfile', '-Command',
-    '(Get-Item -LiteralPath $env:CHECK_EXE).VersionInfo.ProductVersion'],
-  { env: { ...env, CHECK_EXE: target.executable }, encoding: 'utf8' }).trim();
+  if (win) {
+    const info = execFileSync('pwsh', ['-NoProfile', '-Command',
+      '(Get-Item -LiteralPath $env:CHECK_EXE -ErrorAction Stop).VersionInfo | Select-Object ProductVersion, FileVersion | ConvertTo-Json -Compress'],
+    { env: { ...env, CHECK_EXE: target.executable }, encoding: 'utf8' });
+    return windowsInstalledVersion(JSON.parse(info));
+  }
   return execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', join(bundle, 'Contents/Info.plist')],
     { encoding: 'utf8' }).trim();
 }
@@ -63,24 +67,27 @@ try {
     console.warn(warning);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, warning + '\n');
   }
+  await mkdir(state, { recursive: true });
+  await writeFile(config, JSON.stringify({ settings: { ...telemetryOff, locale: 'en-US' } }), { flag: 'wx' });
   await target.install();
   options.executablePath = target.executable;
   assert.equal(installedVersion(), previous);
-  await mkdir(state, { recursive: true });
-  await writeFile(config, JSON.stringify({ settings: { telemetryEnabled: false, locale: 'en-US' } }), { flag: 'wx' });
-  async function launchBaseline() {
+  async function launchBaseline(updateSplash = false) {
     app = await launchPackaged({ ...options, args: [
       // Enable Chromium's SPKI exception. Electron still uses the OS profile checked above.
       '--user-data-dir=' + join(work, 'chromium'), '--no-proxy-server', ...feed.args, '--noerrdialogs',
-    ] });
+    ], updateSplash });
+    if (updateSplash) return;
     const { page } = app;
     await page.getByTestId('home-view').waitFor();
     const current = await readRuntime(runtime, new URL(page.url()).origin);
+    await verifyTelemetry(current, config);
     assert.equal(current.projectsDir, projects);
     assert.equal(await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), previous);
     return current;
   }
   let before = await launchBaseline();
+  if (mode === 'startup') await app.page.screenshot({ path: join(reports, 'before.png') });
   seed = await seedProject(before.origin, before.apiToken);
   if (!dialogs) {
     await backgroundCheck(feed, async () => {
@@ -102,12 +109,33 @@ try {
     }, 180_000));
   assert.equal(installedVersion(), previous);
   await verifyProject(seed, config, before.origin, before.apiToken);
-  const staged = win && mode === 'quit' ? await stagedInstaller(target.root, env.LOCALAPPDATA, feed) : undefined;
-  if (mode === 'restart') await restart();
+  const staged = win && mode !== 'restart' ? await stagedInstaller(target.root, env.LOCALAPPDATA, feed) : undefined;
+  // The updater may launch the candidate without any of the driver's environment.
+  verifyConsent((await json(config)).settings);
+  let unexpectedWindow = false;
+  if (mode === 'startup') {
+    // Terminate the whole tree without before-quit or NSIS's quit hook.
+    execFileSync('taskkill.exe', ['/F', '/T', '/PID', String(child.pid)]);
+    await until(() => assert.ok(child.exitCode !== null && !alive(before.pid)));
+    await app.close();
+    app = undefined;
+    assert.equal(installedVersion(), previous);
+    const { manifests, ranges, full } = feed.stats;
+    await launchBaseline(true);
+    app.context.on('page', () => { unexpectedWindow = true; });
+    app.page.on('framenavigated', () => { unexpectedWindow = true; });
+    assert.equal(app.context.pages().length, 1);
+    assert.equal(await app.page.locator('span').textContent(), 'Finishing update…');
+    await app.page.screenshot({ path: join(reports, 'startup.png') });
+    await waitForUpgradeExit(app.child, 60_000);
+    assert.equal(unexpectedWindow, false, 'Old workspace opened before installation');
+    assert.ok(feed.stats.manifests > manifests, 'Missing cold-start feed recheck');
+    assert.deepEqual([feed.stats.ranges, feed.stats.full], [ranges, full], 'Unexpected payload transfer');
+  } else if (mode === 'restart') await restart();
   else await windowAction('Close', before.pid);
   // Squirrel can spend 120s verifying on quit. Only release the CDP
   // connection after the native exit, outside the launcher's kill deadline.
-  await waitForUpgradeExit(child, 180_000);
+  if (mode !== 'startup') await waitForUpgradeExit(child, 180_000);
   await app.close();
   app = undefined;
   await until(() => assert.equal(installedVersion(), feed.version), 180_000);
@@ -120,7 +148,7 @@ try {
     await next.getByTestId('home-view').waitFor();
     assert.equal(await next.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), feed.version);
   }
-  // In restart mode there is deliberately no launch fallback. ShipIt and
+  // In restart and startup modes there is deliberately no launch fallback. ShipIt and
   // Explorer do not preserve DevTools arguments or the parent environment.
   updated = await until(async () => {
     const current = await json(runtime);
@@ -132,6 +160,7 @@ try {
     await windowAction('Window', current.pid);
     return current;
   });
+  await verifyTelemetry(updated, config, { nativeRestart: mode !== 'quit' });
   await verifyProject(seed, config, updated.origin, updated.apiToken);
   if (win) windows('Verify');
   const summary = {

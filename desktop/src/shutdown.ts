@@ -8,6 +8,9 @@ import type { UpdateEvent } from './updateTracking.ts';
 
 export function updateErrorCategory(error: unknown): Extract<UpdateStatus, { failure: string }>['failure'] {
   const { code, message, statusCode } = (error ?? {}) as NodeJS.ErrnoException & { statusCode?: number };
+  // builder-util-runtime's full download path puts the HTTP status only in
+  // the message. Match its envelope before inspecting any URL or reason text.
+  if (typeof message === 'string' && /^Cannot download "https?:\/\/[^"]+", status [45]\d\d:/.test(message)) return 'network';
   const detail = `${code ?? ''} ${typeof error === 'string' ? error : message ?? ''}`;
   if (/checksum|sha(?:2|256|512).*mismatch|digest mismatch/i.test(detail)) return 'checksum';
   if (/signature|code ?sign|not signed|unsigned|signed incorrectly/i.test(detail)) return 'signature';
@@ -129,6 +132,34 @@ export function createShutdown(
   }
 
   return {
+    // The startup probe owns a separate, disarmed NSIS client. A failed
+    // handoff after stopping the sidecar must reopen the installed version.
+    async installOnStartup(staged: { target: string; updater: Updater }, claim: () => boolean) {
+      if (state !== 'running') return false;
+      await tracking?.flush();
+      if (state !== 'running' || !claim()) return false;
+      state = 'stopping';
+      const install = { mode: 'startup', target: staged.target } as const;
+      try {
+        await stop();
+      } catch (error) {
+        // No install_started receipt exists yet to replay this failure.
+        try {
+          tracking?.report({ ...install, type: 'install_finished', ...failure(error) });
+          await tracking?.flush();
+        } catch {
+          console.warn('startup_update_failure_flush_failed');
+        }
+        state = 'stopped';
+        quit(null);
+        return true;
+      }
+      state = 'stopped';
+      tracking?.report({ ...install, type: 'install_started' }, true);
+      staged.updater.once('error', error => tracking?.report({ ...install, type: 'install_finished', ...failure(error) }));
+      quit(staged);
+      return true;
+    },
     get active() { return state !== 'running'; },
     quit: (canQuit?: QuitGuard) => shutdown(undefined, undefined, canQuit),
     beforeQuit(event: { preventDefault(): void }) {

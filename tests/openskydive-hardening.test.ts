@@ -1265,6 +1265,19 @@ test('SenseVoice checks send a valid silent WAV even if the server rejects empty
   assert.equal(status.sensevoiceReady, true);
 });
 
+test('SenseVoice readiness accepts services that require at least 500 ms of audio', async () => {
+  const { probeVoiceService } = await import('../server/voice-readiness.ts');
+  const result = await probeVoiceService('http://127.0.0.1:8081/transcribe', 'sensevoice', async (_url, init) => {
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init?.headers).get('content-type'), 'audio/wav');
+    assert.ok(init?.body instanceof Uint8Array);
+    const durationMs = (init.body.byteLength - 44) / (2 * 16_000) * 1000;
+    if (durationMs < 500) return Response.json({ error: 'minimum 500 ms' }, { status: 422 });
+    return Response.json({ text: '' });
+  });
+  assert.equal(result, true);
+});
+
 test('Whisper can validate required inputs before discovering absent model weights', async t => {
   configureSpeech(t);
   t.after(() => { upstream = undefined; });

@@ -264,7 +264,7 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     const root = await makeTempDir('h3-mac-');
     const scripts = path.join(root, 'scripts', 'local-h3');
     await mkdir(scripts, { recursive: true });
-    for (const file of ['doctor-h3.mjs', 'display.mjs', 'weights.mjs', 'fl2va.json']) {
+    for (const file of ['doctor-h3.mjs', 'display.mjs', 'tela-probe.mjs', 'weights.mjs', 'fl2va.json']) {
       await copyFile(path.join(REPO_ROOT, 'scripts', 'local-h3', file), path.join(scripts, file));
     }
     await mkdir(path.join(root, 'h3'));
@@ -599,7 +599,8 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     });
     await delay(400);
     await writeFile(cfg, JSON.stringify({ providers: [{ id: 'other', apiKey: 'preserved' }] }));
-    await rm(cfg + '.lock', { recursive: true });
+    // The registrar is actively probing this directory. A Windows handle can block rmdir.
+    await rm(cfg + '.lock', { recursive: true, maxRetries: 5 });
     await registration;
     const { providers } = JSON.parse(await readFile(cfg, 'utf8'));
     assert.equal(providers[0].apiKey, 'preserved');
@@ -691,12 +692,12 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     assert.ok(['nvidia', 'apple', 'amd', 'intel', 'unknown'].includes(report.hardware.gpuVendor));
     assert.equal(typeof report.hardware.appleSilicon, 'boolean');
 
-    assert.ok(Array.isArray(report.services) && report.services.length === 5);
+    assert.ok(Array.isArray(report.services) && report.services.length === 6);
     const engines = report.services.map((s) => s.engine).sort();
-    assert.deepEqual(engines, ['comfyui', 'freevideo', 'h3-ncnn', 'h3c', 'sglang']);
+    assert.deepEqual(engines, ['comfyui', 'freevideo', 'h3-ncnn', 'h3c', 'sglang', 'tela']);
 
     assert.ok(
-      ['freevideo', 'comfyui', 'sglang', 'h3c', 'h3-ncnn', 'cloud-fallback'].includes(report.recommendedEngine),
+      ['freevideo', 'comfyui', 'sglang', 'tela', 'h3c', 'h3-ncnn', 'cloud-fallback'].includes(report.recommendedEngine),
     );
     assert.ok(
       typeof report.recommendationCode === 'string' && report.recommendationCode.length > 0,
@@ -712,7 +713,7 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     clearLocalH3DoctorCache();
     const viaModule = await runLocalH3Doctor(REPO_ROOT, { refresh: true });
     assert.equal(viaModule.hardware.platform, report.hardware.platform);
-    assert.equal(viaModule.services.length, 5);
+    assert.equal(viaModule.services.length, 6);
   });
 
   it('doctor-h3.mjs does not report h3c as running while transformer shards are still downloading', async () => {

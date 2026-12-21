@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { checkBudgets, limits } = require('./budgets.cjs');
 
 // Serialized below to run inside the packaged Electron, including on Windows.
-async function checkServer(check, limits) {
+async function checkServer(check, limits, expectedVersion) {
   const { strictEqual } = await import('node:assert');
   const { execFileSync } = await import('node:child_process');
   const { writeFile } = await import('node:fs/promises');
@@ -32,10 +32,28 @@ async function checkServer(check, limits) {
     const response = await fetch(server.url + '/api/health', { headers, signal: AbortSignal.timeout(5000) });
     const health = await response.json();
     if (!response.ok || health.ok !== true) throw new Error('Sidecar health check failed');
+    const tracking = await fetch(server.url + '/api/tracking/config', { headers, signal: AbortSignal.timeout(5000) });
+    strictEqual(tracking.status, 200);
+    const config = await tracking.json();
+    strictEqual(config.locked, true);
+    strictEqual(config.enabled, false);
+    strictEqual(config.tracert, null);
+    console.log('Packaged sidecar telemetry locked off');
     const media = join(process.cwd(), 'app-server', 'media');
     const ext = process.platform === 'win32' ? '.exe' : '';
     strictEqual(health.ffmpegPath, join(media, 'ffmpeg' + ext));
     strictEqual(health.ffprobePath, join(media, 'ffprobe' + ext));
+
+    const resolver = process.platform === 'darwin' ? 'yt-dlp_macos' : process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp_linux';
+    const version = execFileSync(join(process.cwd(), 'app-server', 'resolver', resolver),
+      ['--ignore-config', '--no-plugin-dirs', '--version'], { encoding: 'utf8', timeout: 30_000 }).trim();
+    strictEqual(version, expectedVersion);
+    // Unlike health, capabilities also waits for the provider catalogs on cold start.
+    const tools = await fetch(server.url + '/api/remake/capabilities', { headers, signal: AbortSignal.timeout(20_000) });
+    strictEqual(tools.status, 200);
+    const { capabilities } = await tools.json();
+    strictEqual(capabilities.ytDlpAvailable, true);
+    strictEqual(capabilities.ytDlpAutoSetup, false);
 
     const { samples } = await (await fetch(server.url + '/api/remake/samples', { headers })).json();
     if (!samples.length) throw new Error('No built-in remake samples');
@@ -142,7 +160,7 @@ function smoke(executable, resources) {
     const sidecar = join(home, 'app-server');
     cpSync(join(resources, 'app-server'), sidecar, { recursive: true });
     const checks = [
-      ['server/index.mjs', `await (${checkServer})(${checkBudgets}, ${JSON.stringify(limits)});`],
+      ['server/index.mjs', `await (${checkServer})(${checkBudgets}, ${JSON.stringify(limits)}, ${JSON.stringify(require('../../shared/yt-dlp.json').version)});`],
       ['mcp/index.mjs', 'await import(process.argv[1])'],
     ];
     for (const [entry, script] of checks) {
@@ -152,7 +170,7 @@ function smoke(executable, resources) {
         env: {
           PATH: '', HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home,
           LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH, SystemRoot: process.env.SystemRoot,
-          ELECTRON_RUN_AS_NODE: '1', OPENTV_TELEMETRY: '0', OPENTV_DESKTOP_APP: '1',
+          ELECTRON_RUN_AS_NODE: '1', OPENTV_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENTV_DESKTOP_APP: '1',
         },
         // The MCP stdio transport should see EOF immediately.
         stdio: ['ignore', 'inherit', 'inherit'],

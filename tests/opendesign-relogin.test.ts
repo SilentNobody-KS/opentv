@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
-  cancelPendingLogin, generateOpenDesignText, getAgentLinkProfile, isLoginPending, logoutOpenDesign,
+  cancelPendingLogin, generateOpenDesignText, getAccountStatus, getAgentLinkProfile, getOpenDesignCacheEpoch,
+  isLoginPending, logoutOpenDesign, startLogin,
 } from '../server/providers/opendesign.ts';
 import { createServer } from './fixtures/server.ts';
 import { manageOpenDesignFixture } from './opendesign-fixture.ts';
@@ -29,7 +30,7 @@ logout) rm -f "$cfg"; exit 0 ;;
 login) ;;
 *) exit 1 ;;
 esac
-echo 'Open this URL to continue: https://open-design.ai/mock'
+echo "Open this URL to continue: https://open-design.ai/mock/$$"
 while [ ! -f "$AMR_HOME/success" ]; do
   [ -f "$AMR_HOME/fail" ] && exit 1
   sleep 0.1
@@ -125,6 +126,84 @@ async function setup(t: TestContext, initial: 'runtime' | 'control' | 'none' = '
     },
   };
 }
+
+// Hold only the login child's first refresh. Studio and MCP can still poll normally.
+async function holdLoginRefresh(t: TestContext) {
+  const f = await setup(t, 'none');
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const fetch = globalThis.fetch;
+  let first = true;
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (first && new Request(input, init).url.endsWith('/api/v1/workspaces')) {
+      first = false;
+      entered.resolve();
+      await resume.promise;
+    }
+    return fetch(input, init);
+  });
+  const outcomes: string[] = [];
+  const login = await startLogin({ onFinish: record => outcomes.push(record.outcome) });
+  assert.ok(login.authUrl);
+  await f.save();
+  await f.flag('success');
+  await entered.promise;
+  await f.unflag('success');
+  return { ...f, firstLogin: login, outcomes, resume: resume.resolve };
+}
+
+test('login refresh: after sign-in and external logout a new login gets a fresh child', { skip, timeout: 10000 }, async t => {
+  const f = await holdLoginRefresh(t);
+  try {
+    assert.equal((await f.status()).signedIn, true);
+    await f.unflag('config.json');
+    const next = await f.login('settings_account_signin');
+    assert.ok(next.authUrl);
+    assert.notEqual(next.loginId, f.firstLogin.loginId);
+    assert.notEqual(next.authUrl, f.firstLogin.authUrl);
+    assert.deepEqual(f.outcomes, ['success']);
+  } finally {
+    f.resume();
+    await cancelPendingLogin();
+  }
+});
+
+test('login refresh: external logout during verification leaves the signed-out cache intact', { skip, timeout: 10000 }, async t => {
+  const f = await holdLoginRefresh(t);
+  await f.unflag('config.json');
+  const signedOut = await f.status().finally(f.resume);
+  const epoch = getOpenDesignCacheEpoch();
+  await t.waitFor(() => assert.equal(isLoginPending(), false));
+  const after = await getAccountStatus();
+  assert.equal(after.loginPending, undefined);
+  assert.equal(after.loginError, undefined);
+  assert.equal(after.signedIn, false);
+  assert.equal(signedOut.authUrl, undefined);
+  assert.equal(getOpenDesignCacheEpoch(), epoch);
+  assert.deepEqual(f.outcomes, ['cancelled']);
+});
+
+test('login refresh: switching credentials cannot credit the previous login or evict the new account', { skip, timeout: 10000 }, async t => {
+  const f = await holdLoginRefresh(t);
+  await f.save({ controlKey: randomUUID(), runtimeKey: f.runtimeKey() });
+  const replacement = await getAccountStatus(true).finally(f.resume);
+  await t.waitFor(() => assert.equal(isLoginPending(), false));
+  assert.equal(replacement.signedIn, true);
+  assert.equal(await getAccountStatus(), replacement);
+  assert.deepEqual(f.outcomes, ['cancelled']);
+});
+
+test('login refresh: a newer workspace selection survives the old response', { skip, timeout: 10000 }, async t => {
+  const f = await holdLoginRefresh(t);
+  const scope = { workspaceId: 'new-workspace' };
+  const selected = await getAccountStatus(true, scope).finally(f.resume);
+  assert.equal(selected.workspaceId, scope.workspaceId);
+  const epoch = getOpenDesignCacheEpoch();
+  await t.waitFor(() => assert.equal(isLoginPending(), false));
+  assert.equal(getOpenDesignCacheEpoch(), epoch);
+  assert.equal(await getAccountStatus(false, scope), selected);
+  assert.deepEqual(f.outcomes, ['success']);
+});
 
 // Decision table rows. Each starts after a text generation returned 401.
 

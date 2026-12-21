@@ -10,6 +10,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import JSZip from 'jszip';
+import { parseLink } from '../desktop/src/activation.ts';
 import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID,
   mapPrismPublicationToTemplates,
@@ -17,6 +18,7 @@ import {
   OPENTV_PRISM_PAGE_ID,
   sanitizeExternalHttpUrl,
 } from '../shared/prism-templates.ts';
+import { resolveTrackingWorkIdFromPath, toTrackingWorkId } from '../shared/tracking-config.ts';
 import { WORKFLOW_TEMPLATE_CATEGORIES } from '../shared/types.ts';
 import { NATIVE_AGENT_TOOLS } from '../server/agents/runtime.ts';
 import { OPENTV_MCP_TOOLS } from '../server/mcp/tools.ts';
@@ -33,7 +35,7 @@ import {
   checkTemplateIndex,
   stageTemplatesCatalog,
 } from '../scripts/template-publication.ts';
-import { exportProjectZip } from '../server/projects/archive.ts';
+import { exportProjectZip, importProjectZip } from '../server/projects/archive.ts';
 import { loadRepositoryTemplates, PrismTemplateCatalog } from '../server/projects/prism-templates.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { TemplateStore } from '../server/projects/templates.ts';
@@ -64,6 +66,31 @@ describe('OpenDesign TV Template CMS + Storage Guardrails', () => {
     assert.ok(storage.gitBytes > 0);
     const templates = await checkTemplateIndex(REPO_ROOT);
     assert.ok(templates.total >= 4, `Expected >= 4 starter templates, got ${templates.total}`);
+  });
+
+  it('checks staged LFS rules against unchanged blobs in both directions, regardless of size', async () => {
+    const repo = await makeTempDir('opentv-lfs-');
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    await git('init', '-b', 'main');
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${sha256(Buffer.from('abc'))}\nsize 3\n`;
+    await writeFile(path.join(repo, 'small.glb'), 'abc');
+    await writeFile(path.join(repo, 'media.mp4'), pointer);
+    await git('add', 'small.glb', 'media.mp4');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'add fixtures');
+
+    const attrs = path.join(repo, '.gitattributes');
+    await writeFile(attrs, '*.glb filter=lfs -text\n');
+    await git('add', '.gitattributes');
+    await writeFile(attrs, '*.mp4 filter=lfs -text\n');
+    const { errors } = checkRepositoryStorage(repo);
+    assert.equal(errors.length, 2);
+    assert.ok(errors.some(error => /small\.glb: .*raw Git blob/.test(error)));
+    assert.ok(errors.some(error => /media\.mp4: LFS pointer missing filter=lfs/.test(error)));
+
+    await git('add', '.gitattributes');
+    const fixed = checkRepositoryStorage(repo);
+    assert.deepEqual(fixed.errors, []);
+    assert.equal(fixed.lfsFiles, 1);
   });
 
   it('rejects >1 MiB ordinary Git blobs in checkRepositoryStorage', async () => {
@@ -185,6 +212,7 @@ describe('OpenDesign TV Template CMS + Storage Guardrails', () => {
     const srcStore = new ProjectStore(srcProjectsDir);
     await srcStore.ensureRoot();
     const { project: seedProject } = await srcStore.createProject({
+      id: 'published-template-project',
       name: 'Prism Multi-Shot Case',
       kind: 'short-drama',
       aspectRatio: '9:16',
@@ -342,6 +370,27 @@ describe('OpenDesign TV Template CMS + Storage Guardrails', () => {
       assert.equal((await destStore.getProject(instantiated.project.id)).sourceTemplateId, 'tpl-prism-bundle-case');
       assert.equal(instantiated.canvas.nodes.length, 1);
       assert.equal(instantiated.canvas.nodes[0].data.label, '开场剧情');
+
+      // Two first-time users have no local ID conflict to force a rename.
+      const otherStore = new ProjectStore(await makeTempDir('opentv-other-user-'));
+      const other = await templateStore.instantiateProject(otherStore, prismCard.id);
+      assert.notEqual(toTrackingWorkId(instantiated.project.id), toTrackingWorkId(other.project.id));
+      for (const { project, canvas } of [instantiated, other]) {
+        assert.notEqual(project.id, seedProject.id);
+        assert.equal(project.sourceTemplateId, prismCard.id);
+        assert.equal(canvas.projectId, project.id);
+        const workId = toTrackingWorkId(project.id);
+        assert.ok(workId);
+        assert.match(workId, /^work_[0-9a-f]{16}$/);
+        const link = parseLink(`opendesign-tv://open?project=${project.id}`, false);
+        assert.ok(link && 'route' in link);
+        assert.equal(resolveTrackingWorkIdFromPath(link.route), workId);
+      }
+      // A regular import can still restore the original ID and both links stay usable.
+      const restored = await importProjectZip(destStore, zipBuffer);
+      assert.equal(restored.project.id, seedProject.id);
+      assert.equal((await destStore.getCanvas(seedProject.id, restored.canvas.id)).projectId, seedProject.id);
+      assert.equal((await destStore.getProject(instantiated.project.id)).id, instantiated.project.id);
 
       // Also instantiate the SAME remote bundle template as a new canvas inside an existing project
       const { project: existingProj } = await destStore.createProject({ name: 'Existing Studio' });

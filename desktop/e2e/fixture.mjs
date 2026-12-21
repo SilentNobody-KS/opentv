@@ -1,3 +1,4 @@
+import { telemetryEnv, telemetryOff, verifyTelemetry } from '../scripts/smoke-telemetry.mjs';
 import { test as base, expect, _electron } from '@playwright/test';
 import { launchPackaged, shellRuntime } from './launch.mjs';
 import { existsSync } from 'node:fs';
@@ -36,7 +37,7 @@ export function launchOptions(executablePath, home) {
     APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
     OPENTV_HOME: join(home, '.opentv'), OPENTV_CONFIG_PATH: join(home, 'config.json'),
     OPENTV_PROJECTS_DIR: join(home, 'projects'),
-    OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository',
+    ...telemetryEnv, OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository',
     OPENTV_PORT: String(randomInt(20000, 45000)),
     ...(linux ? { PATH: '', LANG: 'C.UTF-8' } : {}),
   };
@@ -72,15 +73,16 @@ export const test = base.extend({
     const { executable, asar } = runtimeFiles;
     const home = await tempDirectory('opentv-ui-');
     const { config, ...options } = launchOptions(executable, home);
+    let activeConfig = config;
     if (asar) options.args.unshift(asar);
     const { env } = options;
     const errors = [];
     let current;
     async function start({ locale = 'en-US', settings, providers, activation, measure } = {}) {
       expect(current).toBeUndefined();
-      if (!existsSync(config)) {
-        for (const dir of [dirname(config), env.APPDATA, env.LOCALAPPDATA]) await mkdir(dir, { recursive: true });
-        await writeFile(config, JSON.stringify({ settings: { locale, telemetryEnabled: false, ...settings }, providers }));
+      if (!existsSync(activeConfig)) {
+        for (const dir of [dirname(activeConfig), env.APPDATA, env.LOCALAPPDATA]) await mkdir(dir, { recursive: true });
+        await writeFile(activeConfig, JSON.stringify({ settings: { locale, ...settings, ...telemetryOff }, providers }));
       }
       const started = performance.now();
       const launch = { ...options, args: activation ? [...options.args, activation] : options.args };
@@ -116,6 +118,7 @@ export const test = base.extend({
       expect(info).toMatchObject({ appVersion: version, isPackaged: !asar, projectsDir: env.OPENTV_PROJECTS_DIR });
       const runtime = await readRuntime(env.OPENTV_RUNTIME_PATH, origin);
       expect(alive(runtime.pid)).toBe(true);
+      await verifyTelemetry(runtime, activeConfig);
       const health = await (await page.request.get(origin + '/api/health', { headers: { 'X-OpenTV-Token': runtime.apiToken } })).json();
       expect(health).toMatchObject({ ok: true, version, projectsDir: info.projectsDir, ffmpegAvailable: !missing });
       if (app) await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(true);
@@ -165,6 +168,7 @@ export const test = base.extend({
         current = undefined;
         await checkStopped(runtime, env.OPENTV_RUNTIME_PATH);
         env.OPENTV_RUNTIME_PATH = join(env.OPENTV_HOME, 'desktop-candidate', next, 'runtime.json');
+        activeConfig = join(dirname(env.OPENTV_RUNTIME_PATH), 'config.json');
       }
       async function crash() {
         const exited = once(child, 'exit');

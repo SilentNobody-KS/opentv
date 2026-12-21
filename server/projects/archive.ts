@@ -665,23 +665,23 @@ function sanitizeImportedCanvasNodes(doc: CanvasDocument): CanvasDocument {
   };
 }
 
+type ProjectImportOptions = { name?: string; fromTemplate?: boolean; onProgress?: (percent: number) => void; signal?: AbortSignal };
+
 export async function importProjectZip(
-  store: ProjectStore,
-  zipBuffer: Buffer | string,
-  opts: { name?: string; onProgress?: (percent: number) => void; signal?: AbortSignal } = {},
+  store: ProjectStore, zipBuffer: Buffer | string, opts: ProjectImportOptions = {},
 ): Promise<{ project: ProjectMetadata; canvas: CanvasDocument; missingAssets?: MissingArchiveAsset[] }> {
   return withArchive(zipBuffer, zip => importProject(store, zip, opts));
 }
 
-async function importProject(
-  store: ProjectStore, zip: ZipFile, opts: { name?: string; onProgress?: (percent: number) => void; signal?: AbortSignal },
-) {
+async function importProject(store: ProjectStore, zip: ZipFile, opts: ProjectImportOptions) {
   const { fileMap, parsedMeta, parsedIndex, canvases, interactiveStories } = await parseArchiveZip(zip);
   const missingAssets: MissingArchiveAsset[] = [];
   for (const canvas of canvases.values()) {
     checkCanvasAssets(canvas, name => fileMap.has(name), missingAssets, true);
   }
-  const { id: newProjectId, rootDir: destRoot } = await store.reserveImportRoot(parsedMeta.id);
+  // A published template's archive ID is shared across installations.
+  const preferredId = opts.fromTemplate ? `proj-${randomUUID()}` : parsedMeta.id;
+  const { id: newProjectId, rootDir: destRoot } = await store.reserveImportRoot(preferredId);
   // Keep the exclusive mkdir reservation across platforms. Only project.json
   // publishes a project to readers, so atomically install that file last.
   try {

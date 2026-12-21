@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { testHttpShutdown } from './helpers/http-shutdown.ts';
 import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +14,6 @@ import { ApiError, abortJobRequests, pollJob } from '../web/src/api/job-poll.ts'
 import { projectShortcut } from '../web/src/utils/projectShortcuts.ts';
 import { createServer } from './fixtures/server.ts';
 import { manageOpenDesignFixture } from './opendesign-fixture.ts';
-import { eventBus } from '../server/events.ts';
 import { rendererPolicy } from '../server/renderer-policy.ts';
 import { standaloneApiPrefix } from '../shared/api-prefix.ts';
 import {
@@ -541,8 +539,8 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
     const browser = await launchBrowser(t, { executablePath: chrome, args: ['--no-sandbox'] });
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
-    await page.goto(url + '/remake');
-    await page.locator('.adp-composer [role="tab"]:last-of-type').click();
+    await page.goto(url + '/remake?lang=zh');
+    await page.locator('::-p-aria(本地视频[role="tab"])').click();
     await page.waitForSelector('.adp-drop-wrap');
     const drop = (...names: string[]) => page.$eval('.adp-drop-wrap', (el, files) => {
       const transfer = new DataTransfer();
@@ -717,31 +715,6 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
       assert.deepEqual(await covers('.otv-media-stage img', 3), projects);
     }
   });
-
-  async function eventServer(initialProxy?: Promise<void>) {
-    const dir = await makeTempDir('opentv-sse-shutdown-');
-    return createServer({
-      port: 0, host: '127.0.0.1', projectsDir: path.join(dir, 'projects'),
-      initialProxy, configPath: path.join(dir, 'config.json'), templatesPath: path.join(dir, 'templates.json'),
-      enableWatcher: false, writeRuntimeState: false,
-    });
-  }
-
-  it('immediately releases an event subscription if the client already aborted', async () => {
-    const handle = await eventServer();
-    const initial = eventBus.subscriberCount;
-    const response = await handle.app.request(`${standaloneApiPrefix}/events`, { signal: AbortSignal.abort() });
-    try {
-      assert.equal(response.status, 200);
-      assert.equal(eventBus.subscriberCount, initial);
-      assert.match(await response.text(), /event: connected/);
-    } finally {
-      if (!response.bodyUsed) await response.body?.cancel();
-      await handle.close();
-    }
-  });
-
-  testHttpShutdown(eventServer);
 
   it('filters sibling subtitles and opens only the chosen asset preview (OPEND-7326)', async context => {
     const chrome = resolveChromeBinary();
@@ -1721,7 +1694,7 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
         await page.waitForSelector(tip, { visible: true, timeout: 3000 }).catch(err => {
           throw new Error('Missing pricing tooltip in ' + area, { cause: err });
         });
-        assert.match(await page.$eval(tip, el => el.textContent ?? ''), /1080p.*\$0\.40/);
+        assert.match(await page.$eval(tip, el => el.textContent ?? ''), /1080p.*\$0\.048.*\$0\.24/);
         assert.ok(await page.$eval(tip, el => {
           const rect = el.getBoundingClientRect();
           return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
@@ -1730,8 +1703,8 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
         assert.equal(await page.$(tip), null);
       }
       const tabs = await page.$$('.tv-categories [role="tab"]');
-      assert.equal(tabs.length, 6);
-      for (const [button, count] of [[2, 7], [3, 10], [4, 4], [5, 2], [6, 72], [1, 95]]) {
+      assert.equal(tabs.length, 5);
+      for (const [button, count] of [[2, 8], [3, 10], [4, 4], [5, 2], [1, 24]]) {
         await tabs[button - 1].click();
         assert.equal(await tabs[button - 1].evaluate(el => el.getAttribute('aria-selected')), 'true');
         await page.waitForFunction(n => document.querySelectorAll('.tv-rates tbody tr').length === n, {}, count);
@@ -1739,10 +1712,10 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
       const names = await page.$$eval('.tv-rates .tv-model-name', rows => rows.map(row => row.textContent));
       assert.ok(names.includes('Kling 4.5'));
       assert.equal(await page.$('.tv-rates a, .tv-caption, .tv-rate-heading a'), null);
-      assert.deepEqual(names.slice(10, 12), ['GPT Image 2.6', 'GPT Image 2.6 Sunburst']);
-      assert.deepEqual(names.slice(7, 10), ['Nano Banana 3', 'Nano Banana 2', 'Nano Banana 2 Lite']);
-      assert.ok(names.slice(10, 13).every(name => name?.startsWith('GPT Image')));
-      assert.ok(names.slice(13, 17).every(name => name?.startsWith('Seedream')));
+      assert.deepEqual(names.slice(11, 13), ['GPT Image 2.6', 'GPT Image 2.6 Sunburst']);
+      assert.deepEqual(names.slice(8, 11), ['Nano Banana 3', 'Nano Banana 2', 'Nano Banana 2 Lite']);
+      assert.ok(names.slice(11, 14).every(name => name?.startsWith('GPT Image')));
+      assert.ok(names.slice(14, 18).every(name => name?.startsWith('Seedream')));
     }
   });
 

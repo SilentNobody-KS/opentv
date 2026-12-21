@@ -31,7 +31,10 @@ export function useRuntimeConfig(hosted: boolean) {
           ...(restore && { restoringAgents: true }),
           ...(!runtimeConfig.featureFlags.pricingPageEnabled && state.modal?.kind === 'pricing' && { modal: null }),
         }));
-        if (restore) void useAppStore.getState().refreshAgents();
+        if (restore) {
+          void useAppStore.getState().refreshAgents();
+          void useAppStore.getState().refreshMcpConfig();
+        }
       } catch {
         // Keep the previous snapshot if the local sidecar is restarting.
       } finally {

@@ -15,7 +15,18 @@ import {
   testH3NcnnConnection,
   verifyH3NcnnEngine,
 } from './h3-ncnn.ts';
+import {
+  DEFAULT_TELA_URL,
+  generateViaTelaImage,
+  generateViaTelaVideo,
+  isTelaEndpointUrl,
+  pickTelaCheckpointId,
+  testTelaConnection,
+  validateHttpEndpointUrl,
+} from './h3-tela.ts';
+import { buildLocalVideoModels } from './local-video-models.ts';
 export { buildH3NcnnArgs, computeH3NcnnDimensions, hasH3NcnnWeights, resolveH3NcnnConfig };
+export { DEFAULT_TELA_URL, isTelaEndpointUrl, pickTelaCheckpointId, validateHttpEndpointUrl };
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -24,7 +35,7 @@ import { buildProviderConnectionFailure, extractSafeEndpointTarget } from '../..
 
 
 export const DEFAULT_LOCAL_H3_URL = 'http://127.0.0.1:8188';
-export type LocalVideoEngine = 'freevideo' | 'comfyui' | 'sglang' | 'h3c' | 'h3-ncnn';
+export type LocalVideoEngine = 'freevideo' | 'comfyui' | 'sglang' | 'tela' | 'h3c' | 'h3-ncnn';
 
 export interface LocalMediaOutput {
   buffer: Buffer;
@@ -118,7 +129,14 @@ export function detectLocalVideoEngine(
 ): LocalVideoEngine {
   const notesMap = parseNotesMap(provider.notes);
   const explicit = notesMap.engine?.toLowerCase();
-  if (explicit === 'freevideo' || explicit === 'comfyui' || explicit === 'sglang' || explicit === 'h3c' || explicit === 'h3-ncnn') {
+  if (
+    explicit === 'freevideo' ||
+    explicit === 'comfyui' ||
+    explicit === 'sglang' ||
+    explicit === 'tela' ||
+    explicit === 'h3c' ||
+    explicit === 'h3-ncnn'
+  ) {
     return explicit;
   }
 
@@ -126,6 +144,7 @@ export function detectLocalVideoEngine(
   const lowerUrl = rawUrl.toLowerCase();
   if (lowerUrl.startsWith('h3c://')) return 'h3c';
   if (lowerUrl.startsWith('h3ncnn://')) return 'h3-ncnn';
+  if (isTelaEndpointUrl(rawUrl)) return 'tela';
   if (
     lowerUrl.includes(':30000') ||
     lowerUrl.includes(':8000') ||
@@ -138,92 +157,14 @@ export function detectLocalVideoEngine(
   const lowerNotes = (provider.notes || '').toLowerCase();
   if (lowerNotes.includes('h3-ncnn') || lowerNotes.includes('h3ncnnbin=')) return 'h3-ncnn';
   if (lowerNotes.includes('h3.c') || lowerNotes.includes('h3cbin=')) return 'h3c';
+  if (lowerNotes.includes('tela')) return 'tela';
   if (lowerNotes.includes('sglang')) return 'sglang';
   if (lowerNotes.includes('comfyui')) return 'comfyui';
   return 'freevideo';
 }
 
 export function listLocalVideoModels(provider: ProviderConfig): ModelDescriptor[] {
-  const providerId = provider.id || 'local-minimax-h3';
-  const engine = detectLocalVideoEngine(provider);
-  const isNcnn = engine === 'h3-ncnn';
-  const curated: ModelDescriptor[] = [
-    {
-      id: 'local/minimax-h3-fl2va',
-      name: isNcnn ? 'MiniMax H3 Local · Vulkan ncnn (FL2VA)' : 'MiniMax H3 Local (FL2VA)',
-      displayName: 'MiniMax H3 · Local Free (T2V / 首尾帧)',
-      providerId,
-      providerKind: 'local-video',
-      modality: 'video',
-      categories: ['TEXT-TO-VIDEO', 'IMAGE-TO-VIDEO', 'FIRST-LAST-FRAME', 'AUDIO-VIDEO', 'LOCAL'],
-      description: isNcnn
-        ? 'Locally hosted unquantized BF16 MiniMax H3 via h3-ncnn-vulkan (4 GB RAM + 6 GB VRAM friendly, video + stereo audio). $0 cloud cost.'
-        : 'Locally hosted MiniMax H3 video+audio generation (Text-to-Video, Image-to-Video & First/Last Frame). $0 cloud cost.',
-      costTier: 'budget-10x',
-      priceUsd: 0,
-      priceUnit: 'second',
-      priceLabel: 'Local · Free',
-      supportedModes: ['text-to-video', 'image-to-video', 'first-last-frame'],
-      defaultParams: { duration: 5, resolution: isNcnn ? '480p' : '720p' },
-      aliases: ['local-h3', 'local/h3', 'minimax-h3-local'],
-      supportsAudioOutput: true,
-      supportsFirstLastFrame: true,
-      featured: true,
-    },
-    {
-      id: 'local/minimax-h3-ref2va',
-      name: isNcnn ? 'MiniMax H3 Local · Vulkan ncnn (Ref2VA)' : 'MiniMax H3 Local (Ref2VA)',
-      displayName: 'MiniMax H3 Ref2VA · Local Free (多图参考)',
-      providerId,
-      providerKind: 'local-video',
-      modality: 'video',
-      categories: ['REFERENCE-TO-VIDEO', 'CHARACTER-CONSISTENCY', 'AUDIO-VIDEO', 'LOCAL'],
-      description: isNcnn
-        ? 'Locally hosted MiniMax H3 Ref2VA via h3-ncnn-vulkan for multi-image character and scene consistency. $0 cloud cost.'
-        : 'Locally hosted MiniMax H3 reference-to-video model for multi-image character and scene consistency. $0 cloud cost.',
-      costTier: 'budget-10x',
-      priceUsd: 0,
-      priceUnit: 'second',
-      priceLabel: 'Local · Free',
-      supportedModes: ['reference-to-video', 'image-to-video'],
-      defaultParams: { duration: 5, resolution: isNcnn ? '480p' : '720p' },
-      aliases: ['local-h3-ref', 'local/h3-ref2va'],
-      supportsAudioOutput: true,
-      supportsReferenceImages: true,
-      featured: true,
-    },
-    {
-      id: 'local/minimax-h3-image',
-      name: 'MiniMax H3 Local Image',
-      displayName: 'MiniMax H3 Image · Local Free',
-      providerId,
-      providerKind: 'local-video',
-      modality: 'image',
-      categories: ['TEXT-TO-IMAGE', 'LOCAL'],
-      description: 'Locally hosted MiniMax H3 still image generation. $0 cloud cost.',
-      costTier: 'budget-10x',
-      priceUsd: 0,
-      priceUnit: 'image',
-      priceLabel: 'Local · Free',
-      supportedModes: ['text-to-image'],
-      aliases: ['local-h3-image', 'local/h3-image'],
-    },
-  ];
-
-  const seen = new Set(curated.map((m) => m.id));
-  for (const custom of provider.customModels ?? []) {
-    if (!custom?.id || seen.has(custom.id)) continue;
-    seen.add(custom.id);
-    curated.push({
-      ...custom,
-      providerId,
-      providerKind: 'local-video',
-      priceUsd: custom.priceUsd ?? 0,
-      priceLabel: custom.priceLabel ?? 'Local · Free',
-      costTier: custom.costTier ?? 'budget-10x',
-    });
-  }
-  return curated;
+  return buildLocalVideoModels(provider, detectLocalVideoEngine(provider));
 }
 
 function resolveH3cPaths(baseUrl?: string, notes?: string): { bin: string; modelDir: string } {
@@ -313,6 +254,7 @@ export async function testLocalVideoConnection(
     }
 
     if (engine === 'h3-ncnn') return testH3NcnnConnection(provider, modelCount, startedAt);
+    if (engine === 'tela') return testTelaConnection(provider, modelCount, startedAt);
 
     const baseUrl = cleanHttpBaseUrl(provider.baseUrl);
     const safeTarget = extractSafeEndpointTarget(baseUrl);
@@ -1104,6 +1046,15 @@ export async function generateLocalVideo(
   if (engine === 'sglang') {
     return generateViaSglangVideo(opts);
   }
+  if (engine === 'tela') {
+    const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
+    return generateViaTelaVideo({
+      ...opts,
+      width,
+      height,
+      resolveMedia: resolveInputMedia,
+    });
+  }
 
   // ComfyUI / FreeVideo adapter
   const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
@@ -1161,6 +1112,15 @@ export async function generateLocalImage(
 ): Promise<LocalGenerationResult> {
   const engine = detectLocalVideoEngine({ baseUrl: opts.baseUrl, notes: opts.notes });
   const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
+
+  if (engine === 'tela') {
+    return generateViaTelaImage({
+      ...opts,
+      width,
+      height,
+      resolveMedia: resolveInputMedia,
+    });
+  }
 
   if (engine === 'sglang') {
     const baseUrl = cleanHttpBaseUrl(opts.baseUrl);

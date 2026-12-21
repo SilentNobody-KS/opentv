@@ -196,6 +196,33 @@ export function testLaunchTracking(desktopFixture) {
     assert.equal(visible, true);
   });
 
+  test('recovers a crashed candidate once with the original test version and session after upgrade', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'opentv-candidate-crash-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const events = [];
+    const tracker = {
+      isActive: () => true, flush: async () => null,
+      capture: (event, props, ctx) => events.push({ event, ...props, sessionId: ctx.sessionId }),
+    };
+    const start = version => createSessionHealth(tracker, dir, version, 'candidate');
+    const first = start('v0.1.3-test.27');
+    first.windowRevealed();
+    first.loaded();
+    first.rendererGone('crashed');
+    const next = start('0.1.4-test.1');
+    await next.recovered;
+    next.end();
+    await start('0.1.4-test.2').recovered;
+    assert.deepEqual(events.map(e => e.event), ['desktop_launch_finished', 'desktop_session_ended']);
+    assert.ok(events[0].sessionId);
+    for (const event of events) {
+      assert.equal(event.current_version, '0.1.3-test.27');
+      assert.equal(event.release_channel, 'candidate');
+      assert.equal(event.sessionId, events[0].sessionId);
+    }
+    assert.equal(events[1].status, 'crashed');
+  });
+
   test('keeps official test versions across candidate launches without forwarding arbitrary labels', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'opentv-candidate-'));
     t.after(() => rm(dir, { recursive: true, force: true }));

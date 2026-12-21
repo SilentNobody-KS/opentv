@@ -94,6 +94,7 @@ test('the signed config extends the desktop config and passes credentials only t
   tempDir(t);
   const files = ['win-unpacked/OpenTV.exe', 'win-unpacked/OpenTV_wer.dll', 'win-unpacked/resources/app-server/media/ffmpeg.exe',
     'win-unpacked/resources/app-server/media/ffprobe.exe', 'win-unpacked/resources/app-server/connector/vela.exe',
+    'win-unpacked/resources/app-server/resolver/yt-dlp.exe',
     'OpenTV-setup.__uninstaller.exe', 'OpenTV-setup.exe'];
   for (const file of files) {
     const path = unsigned(file);

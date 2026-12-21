@@ -13,7 +13,6 @@ import ArrowRight from 'open-design-ui/icons/arrow-right-line';
 import Check from 'open-design-ui/icons/check-line';
 import Close from 'open-design-ui/icons/close-line';
 import FileText from 'open-design-ui/icons/file-text-line';
-import Film from 'open-design-ui/icons/film-line';
 import FolderOpen from 'open-design-ui/icons/folder-open-line';
 import Link2 from 'open-design-ui/icons/link';
 import Loader2 from 'open-design-ui/icons/loader-4-line';
@@ -43,7 +42,6 @@ import type {
   AdaptedCharacterSpec,
   AdaptedShotSpec,
   RemakeLibraryItem,
-  RemakeSample,
 } from '@shared/remake-types';
 import { productMediaUrl } from '../../api/transport';
 import { formatCopy, remakeApi, remakeErrorMessage } from '../../api/remake';
@@ -54,15 +52,15 @@ import {
 import type { AdaptProductionSettings } from '@shared/types';
 import { buildAdaptStoryboardPath } from '../../router/paths';
 import { useI18n } from '../../store/useI18n';
+import { isApiMounted } from '../../api/transport';
+import { useLinkPreview } from './useLinkPreview';
 import { extractFirstUrl, storyLimits, validateVideo } from './adapt-input';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
-import { FEATURED_CANVAS_CASES, remixMetaLine } from '../../data/featuredCases';
 import { defaultProjectCover } from '../home/CardCover';
 import { StoryExamples } from './StoryExamples';
 import { RecentProjectTrack } from '../home/RecentProjects';
-import { FeaturedTemplateCard } from '../home/FeaturedTemplateCard';
 import { ComposerAttachmentTray } from '../common/ComposerAttachmentTray';
 import { useExampleReplacement } from '../common/useExampleReplacement';
 import { trackUiClick } from '../../tracking/tracert';
@@ -803,18 +801,6 @@ function StoryTensionCurve({
   );
 }
 
-function SampleCover({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <span className="adp-sample-thumb" aria-hidden="true">
-        <Film size={18} />
-      </span>
-    );
-  }
-  return <img className="adp-sample-thumb" src={src} alt="" onError={() => setFailed(true)} />;
-}
-
 function BreakdownPanel({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="adp-breakdown">
@@ -837,10 +823,7 @@ export function AdaptStudio() {
   const steps = [t.breakdown, t.cast, t.shoot];
   const videoUrlRef = useRef<HTMLTextAreaElement>(null);
   const storyRef = useRef<HTMLTextAreaElement>(null);
-  const sampleTabRef = useRef<HTMLButtonElement>(null);
   const historyRequest = useRef(0);
-  const sampleRequest = useRef(0);
-  const [sampleState, setSampleState] = useState<'loading' | 'ready' | 'error'>('loading');
   const catalog = useProductionModels();
   const pushToast = useAppStore((s) => s.pushToast);
   const refreshProjects = useAppStore((s) => s.refreshProjects);
@@ -853,11 +836,9 @@ export function AdaptStudio() {
   const storage = useAppStore(s => s.preferences);
   const draftStore = sourceDraftStore(storage, agentDraftScope(account), Boolean(homeDraftKey(account)));
   const sourceDraft = useStore(draftStore);
-  const { sourceTab, storyTitle, storyText, videoUrl, sampleId } = sourceDraft;
+  const { sourceTab, storyTitle, storyText, videoUrl } = sourceDraft;
   const [confirmClear, setConfirmClear] = useState<typeof sourceDraft | null>(null);
-  const [samples, setSamples] = useState<RemakeSample[]>([]);
   const [libraryChars, setLibraryChars] = useState<RemakeLibraryItem[]>([]);
-  const selectedSampleId = samples.some(sample => sample.id === sampleId) ? sampleId : samples[0]?.id ?? '';
   const [videos, setVideos] = useState<{ id: string; file: File }[]>([]);
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const videoFile = videos.find(video => video.id === selectedVideoId)?.file;
@@ -976,19 +957,6 @@ export function AdaptStudio() {
     }
   };
 
-  const refreshSamples = async () => {
-    const request = ++sampleRequest.current;
-    setSampleState('loading');
-    try {
-      const list = await remakeApi.listSamples();
-      if (request !== sampleRequest.current) return;
-      setSamples(list);
-      setSampleState('ready');
-    } catch {
-      if (request === sampleRequest.current) setSampleState('error');
-    }
-  };
-
   const refreshRuns = (analysisId: string) => {
     void remakeApi
       .getAdaptSession(analysisId)
@@ -1104,7 +1072,6 @@ export function AdaptStudio() {
   };
 
   useEffect(() => {
-    void refreshSamples();
     refreshLibrary();
     refreshHistory();
     if (boot) {
@@ -1147,18 +1114,19 @@ export function AdaptStudio() {
   }, [draft]);
 
   const link = useMemo(() => extractFirstUrl(videoUrl), [videoUrl]);
+  const allowPreview = !isApiMounted();
+  const videoLink = useLinkPreview(allowPreview && !analysis && sourceTab === 'link' ? link : null);
+  const { pasted, prepare } = videoLink;
+  const needsPreview = allowPreview && sourceTab === 'link' && !videoLink.preview;
   const lookupTarget = useMemo(() => {
     if (sourceTab === 'link') {
       return link ? { key: `link:${link}`, body: { videoUrl: link } } : null;
-    }
-    if (sourceTab === 'sample') {
-      return selectedSampleId ? { key: `sample:${selectedSampleId}`, body: { sampleId: selectedSampleId } } : null;
     }
     if (sourceTab === 'upload') {
       return videoHash ? { key: `upload:${videoHash}`, body: { fileHash: videoHash } } : null;
     }
     return null;
-  }, [sourceTab, link, selectedSampleId, videoHash]);
+  }, [sourceTab, link, videoHash]);
   const lookupKey = lookupTarget?.key ?? null;
   const inHub = !analysis;
 
@@ -1171,8 +1139,17 @@ export function AdaptStudio() {
       () => {
         void remakeApi
           .lookupAdaptSource(lookupTarget.body, controller.signal)
-          .then((res) => setLookup({ key: lookupTarget.key, match: res.match }))
-          .catch(() => {});
+          .then((res) => {
+            if (controller.signal.aborted) return;
+            setLookup({ key: lookupTarget.key, match: res.match });
+            if (link && link === pasted.current) {
+              pasted.current = null;
+              if (!res.match) void prepare();
+            }
+          })
+          .catch(() => {
+            if (!controller.signal.aborted && link && link === pasted.current) void prepare();
+          });
       },
       sourceTab === 'link' ? LOOKUP_DEBOUNCE_MS : 0,
     );
@@ -1180,7 +1157,7 @@ export function AdaptStudio() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [lookupKey, inHub]);
+  }, [lookupTarget, inHub, link, sourceTab, prepare, pasted]);
 
   const maxUnlockedStep: WorkspaceStep = workflow ? 3 : draft ? 2 : 1;
   const effectiveStep: WorkspaceStep = activeStep <= maxUnlockedStep ? activeStep : maxUnlockedStep;
@@ -1265,10 +1242,10 @@ export function AdaptStudio() {
     : storyLength < min ? formatCopy(t.remaining, { count: storyLength, remaining: min - storyLength })
     : storyLength > max ? formatCopy(t.over, { count: storyLength - max, max })
     : formatCopy(t.count, { count: storyLength, max });
-  const canAnalyze = !busy && (
+  const canAnalyze = !busy && !videoLink.loading && (
     sourceTab === 'link' ? Boolean(link) :
     sourceTab === 'story' ? storyLength >= min && storyLength <= max :
-    sourceTab === 'upload' ? Boolean(videoFile) : Boolean(selectedSampleId)
+    Boolean(videoFile)
   );
   const editSource = (change: Partial<typeof sourceDraft>) => {
     draftStore.setState(change);
@@ -1277,12 +1254,18 @@ export function AdaptStudio() {
   const example = useExampleReplacement(draftStore, { title: storyTitle, text: storyText },
     next => editSource({ storyTitle: next.title, storyText: next.text }));
   const changeSource = (tab: SourceTab) => {
+    pasted.current = null;
     editSource({ sourceTab: tab });
     setDropActive(false);
   };
 
   const handleAnalyze = async ({ force = false }: { force?: boolean } = {}) => {
     if (!canAnalyze) return;
+    if (needsPreview && !force) {
+      setAnalyzeError(null);
+      await videoLink.prepare();
+      return;
+    }
     setAnalyzing(true);
     setAnalyzeError(null);
     setLiveAction(true);
@@ -1296,7 +1279,7 @@ export function AdaptStudio() {
       if (sourceTab === 'link') {
         if (!link) return;
         setAnalyzeStatus(t.readingVideo);
-        result = await remakeApi.analyzeReference({ videoUrl: link, force });
+        result = await remakeApi.analyzeReference({ videoUrl: link, previewId: videoLink.consume(), force });
       } else if (sourceTab === 'story') {
         setAnalyzeStatus(t.readingStory);
         result = await remakeApi.analyzeReference({
@@ -1308,9 +1291,6 @@ export function AdaptStudio() {
       } else if (sourceTab === 'upload' && videoFile) {
         setAnalyzeStatus(t.readingVideo);
         result = await remakeApi.analyzeReference({ videoFile, fileHash: videoHash ?? undefined, force });
-      } else if (sourceTab === 'sample' && selectedSampleId) {
-        setAnalyzeStatus(t.readingSample);
-        result = await remakeApi.analyzeReference({ sampleId: selectedSampleId, force });
       } else {
         return;
       }
@@ -1340,7 +1320,7 @@ export function AdaptStudio() {
         pushToast(formatCopy(t.success, { people: res.characters.length, ideas: res.suggestions.length }), 'success');
       }
     } catch (err) {
-      setAnalyzeError(remakeErrorMessage(err, t.failed));
+      setAnalyzeError(remakeErrorMessage(err, t.failed, t.linkErrors));
     } finally {
       setAnalyzing(false);
       setAnalyzeStatus('');
@@ -1711,7 +1691,7 @@ export function AdaptStudio() {
   if (!analysis) {
     const hasHistory = historySessions.length > 0;
     const hasDraft = sourceTab === 'story' ? Boolean(storyTitle || storyText)
-      : sourceTab === 'link' ? Boolean(videoUrl) : sourceTab === 'sample' && Boolean(sampleId);
+      : sourceTab === 'link' && Boolean(videoUrl);
     const clearDraftButton = hasDraft && (
       <Button type="button" size="sm" variant="ghost" disabled={busy}
         data-testid="adapt-clear-draft" onClick={() => setConfirmClear(sourceDraft)}>
@@ -1722,13 +1702,6 @@ export function AdaptStudio() {
       if (reuseMatch && await openSession(reuseMatch.analysisId, { landing: 'source' }) === 'opened') {
         clearSourceDraft(draftStore, sourceDraft);
       }
-    };
-    const sampleTitle = (sample: RemakeSample) => isZh ? sample.title : sample.titleEn;
-    const selectSample = (id: string) => {
-      editSource({ sourceTab: 'sample', sampleId: id });
-      setDropActive(false);
-      sampleTabRef.current?.focus({ preventScroll: true });
-      rootRef.current?.scrollIntoView({ block: 'start' });
     };
     return (
       <div ref={rootRef} className="adp-root" data-view="hub" data-testid="adapt-hub">
@@ -1783,9 +1756,8 @@ export function AdaptStudio() {
               <TabsList aria-label={t.sources}>
                 <TabsIndicator />
                 <TabsTrigger disabled={busy} value="link" icon={<Link2 size={14} />}>{t.kind.url}</TabsTrigger>
-                <TabsTrigger disabled={busy} value="story" icon={<FileText size={14} />}>{t.kind.story}</TabsTrigger>
-                <TabsTrigger disabled={busy} ref={sampleTabRef} value="sample" icon={<Film size={14} />}>{t.kind.sample}</TabsTrigger>
                 <TabsTrigger disabled={busy} value="upload" icon={<Upload size={14} />}>{t.kind.upload}</TabsTrigger>
+                <TabsTrigger disabled={busy} value="story" icon={<FileText size={14} />}>{t.kind.story}</TabsTrigger>
               </TabsList>
             </Tabs>
 
@@ -1818,7 +1790,13 @@ export function AdaptStudio() {
                     inputMode="url"
                     disabled={busy}
                     value={videoUrl}
-                    onChange={(e) => editSource({ videoUrl: e.target.value })}
+                    onChange={e => {
+                      const text = e.target.value;
+                      const next = extractFirstUrl(text);
+                      pasted.current = (e.nativeEvent as InputEvent).inputType === 'insertFromPaste' ? next : null;
+                      editSource({ videoUrl: text });
+                      if (next && next === link && pasted.current && !reuseMatch) void prepare();
+                    }}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' || e.nativeEvent.isComposing || busy) return;
                       e.preventDefault();
@@ -1859,43 +1837,6 @@ export function AdaptStudio() {
                   data-testid="adapt-story-input"
                 />
               )}
-
-              {sourceTab === 'sample' &&
-                (sampleState === 'error' ? (
-                  <Alert variant="error" description={t.sampleError}
-                    action={<Button variant="secondary" size="sm" onClick={refreshSamples}>{t.retry}</Button>} />
-                ) : !samples.length ? (
-                  <p role="status" className="adp-note adp-composer-empty">
-                    {sampleState === 'loading' ? t.loadingSamples : t.noSamples}
-                  </p>
-                ) : (
-                  <div className="adp-samples">
-                    {samples.map((s) => {
-                      const selected = selectedSampleId === s.id;
-                      return (
-                        <Button
-                          key={s.id}
-                          type="button"
-                          variant="plain"
-                          className="adp-sample"
-                          data-selected={selected}
-                          aria-pressed={selected}
-                          disabled={busy}
-                          onClick={() => editSource({ sampleId: s.id })}
-                        >
-                          <SampleCover key={s.coverUrl} src={s.coverUrl} />
-                          <span className="adp-sample-info">
-                            <span className="adp-sample-name">{sampleTitle(s)}</span>
-                            <span className="adp-sample-meta">
-                              {s.aspectRatio} · {formatCopy(t.duration, { count: Math.round(s.durationSec) })} · {isZh ? s.subtitle : s.subtitleEn}
-                            </span>
-                          </span>
-                          <Check className="adp-sample-check" size={14} aria-hidden="true" />
-                        </Button>
-                      );
-                    })}
-                  </div>
-                ))}
 
               {sourceTab === 'upload' && (
                 <>
@@ -1984,6 +1925,18 @@ export function AdaptStudio() {
                 />
               )}
 
+              {videoLink.preview && !reuseMatch && (
+                <div className="adp-video-preview" role="status" data-testid="adapt-link-preview">
+                  {videoLink.preview.cover && <img src={videoLink.preview.cover} alt="" />}
+                  <strong>{videoLink.preview.title}</strong>
+                  <span>{sourceClock(videoLink.preview.durationSec)}</span>
+                </div>
+              )}
+              {videoLink.error && !reuseMatch && !videoLink.loading && !analyzing && (
+                <Alert variant="error"
+                  description={t.linkErrors[videoLink.error as keyof typeof t.linkErrors] ?? t.linkErrors.DOWNLOAD_FAILED}
+                  action={<Button variant="secondary" size="sm" onClick={() => changeSource('upload')}>{t.kind.upload}</Button>} />
+              )}
               {analyzeError && <Alert variant="error" description={analyzeError} />}
 
               {!reuseMatch && (
@@ -1992,7 +1945,9 @@ export function AdaptStudio() {
                     <span className="adp-note" id="adp-source-status" role="status"
                       data-error={invalidLink || (sourceTab === 'story' && storyLength > max)}>
                       {analyzing ? <>{analyzeStatus} <ElapsedTime /></>
+                        : videoLink.loading ? <>{t.previewBusy} <ElapsedTime /></>
                         : invalidLink ? t.invalidUrl
+                        : needsPreview && link ? t.previewHint
                         : sourceTab === 'story' ? storyHint
                         : formatCopy(t.limit, { seconds: MAX_EPISODE_SEC })}
                     </span>
@@ -2003,11 +1958,11 @@ export function AdaptStudio() {
                     variant="primary"
                     size="md"
                     disabled={!canAnalyze}
-                    loading={analyzing}
+                    loading={analyzing || videoLink.loading}
                     onClick={() => void handleAnalyze()}
                     data-testid="adapt-analyze-btn"
                   >
-                    {analyzing ? t.analyzing : t.submit}
+                    {analyzing ? t.analyzing : needsPreview ? t.previewLink : t.submit}
                   </Button>
                 </div>
               )}
@@ -2054,35 +2009,7 @@ export function AdaptStudio() {
           </section>
         )}
 
-        {samples.length > 0 && (
-          <section className="adp-gallery" aria-labelledby="adp-samples-title">
-            <h2 id="adp-samples-title" className="adp-section-title">{t.pickSample}</h2>
-            <div className="otv-featured-grid adp-starters">
-              {samples.map(sample => {
-                const featured = FEATURED_CANVAS_CASES.find(item => item.remakeSampleId === sample.id);
-                const title = featured ? (isZh ? featured.titleZh : featured.titleEn) : sampleTitle(sample);
-                return (
-                  <FeaturedTemplateCard
-                    key={sample.id}
-                    mode="agent-remix"
-                    title={title}
-                    subtitle={isZh ? sample.subtitle : sample.subtitleEn}
-                    metaLine={remixMetaLine(isZh, featured?.category ?? 'short-drama', sample.aspectRatio, sourceClock(sample.durationSec))}
-                    coverImage={featured?.coverImage ?? sample.coverUrl}
-                    coverPosition={featured?.coverPosition}
-                    posterGradient={featured?.posterGradient}
-                    hasSample
-                    actionLabel={`${t.select} · ${title}`}
-                    disabled={busy}
-                    onUse={() => selectSample(sample.id)}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {!hasHistory && historyState === 'ready' && !samples.length && sampleState !== 'loading' && (
+        {!hasHistory && historyState === 'ready' && (
           <div className="adp-empty">
             <span className="adp-empty-title">{t.empty}</span>
             <span className="adp-note">{t.emptyHint}</span>

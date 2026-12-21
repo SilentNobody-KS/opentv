@@ -99,6 +99,7 @@ import type {
   WorkflowTemplate,
 } from '@shared/types';
 import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
+import { pricingPageAreas, type OpenPricingPage } from '../tracking/pricing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
@@ -548,6 +549,10 @@ function applyThemeToDom(theme: ThemeMode, root?: HTMLElement) {
   }
 }
 
+export function isCanvasDraftChecking(s: AppState) {
+  return s.standalone && !s.bootstrapped && !s.accountStatus && !s.startupDraftScope;
+}
+
 export function canvasKey(projectId: string, canvasId: string): string {
   return `${projectId}:${canvasId}`;
 }
@@ -760,6 +765,7 @@ export interface AppState extends ConfirmationState {
   locale: Locale;
   languagePreference: LanguagePreference;
   bootstrapped: boolean;
+  startupDraftScope?: string;
   projectsLoaded: boolean;
   health: HealthResponse | null;
   route: 'home' | 'workspace' | 'settings';
@@ -882,7 +888,7 @@ export interface AppState extends ConfirmationState {
     kind?: ProjectMetadata['kind'];
     aspectRatio?: AspectRatio;
     description?: string;
-    initialPrompt?: string; draftId?: string;
+    initialPrompt?: string; draftId?: string; source?: 'seedance_banner'; entryId?: string;
     initialFiles?: File[];
     launchAgent?: boolean;
     agentId?: string;
@@ -1107,7 +1113,7 @@ export interface AppState extends ConfirmationState {
   setCanvasToolMode: (mode: CanvasToolMode) => void;
   setCanvasInputMode: (mode: CanvasInputMode) => void;
   setCanvasScrollbarMode: (mode: CanvasScrollbarMode) => void;
-  openPricingPage: (hookId: 'sidebar_pricing' | 'home_banner_pricing' | 'canvas_header_pricing', viaLink?: boolean) => void;
+  openPricingPage: OpenPricingPage;
   openModal: (
     kind: Exclude<NonNullable<ModalState>['kind'], 'missing-assets'>,
     section?: string,
@@ -1412,6 +1418,7 @@ function createAppStore(
 
   let bootstrapPromise: Promise<void> | null = null;
   let localBootstrap: Promise<void>;
+  const needsDraftScope = (s: AppState) => !mountedBuild && !host && !s.accountStatus && !s.bootstrapped;
   let workspaceNavSeq = 0;
   let templatesRequest = 0;
   const takeSelectionSeqByNode = new Map<string, number>();
@@ -1592,15 +1599,14 @@ function createAppStore(
   let accountRequest = 0;
   let loginAttempt = 0;
   let lastLoginHook: OpenTvHookId = 'settings_account_signin';
-  let openLoginTab = false;
+  let fallbackLoginId: string | undefined;
   function openAuthorization(status: AccountStatus) {
-    if (!openLoginTab || !status.authUrl || !status.loginPending) return;
-    openLoginTab = false;
+    // Vela opens the browser first. A later poll may already describe another tab's login.
+    if (!fallbackLoginId || status.loginId !== fallbackLoginId || !status.loginPending || !status.browserOpenFailed) return;
     const url = safeAuthorizationUrl(status.authUrl);
-    if (url && getHost().surface === 'web') {
-      // A browser may block the asynchronous popup. The manual link stays visible.
-      try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { /* blocked */ }
-    }
+    if (!url || getHost().surface !== 'web') return;
+    fallbackLoginId = undefined;
+    try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { /* blocked */ }
   }
   let stopLoginPoll: ReturnType<typeof pollBrowserLogin> | undefined;
 
@@ -1962,11 +1968,10 @@ function createAppStore(
   },
 
   syncHomeRoute: (homeTab) => {
-    workspaceNavSeq += 1;
     const state = get();
-    if (state.route === 'home' && state.homeTab === homeTab && state.activeProjectId === null) {
-      return;
-    }
+    // The lazy home shell can mount while a startup deep link is already opening.
+    if (state.route === 'home' && state.homeTab === homeTab && state.activeProjectId === null) return;
+    workspaceNavSeq += 1;
     set({ route: 'home', homeTab, activeProjectId: null });
   },
 
@@ -1994,7 +1999,7 @@ function createAppStore(
     const navSeq = ++workspaceNavSeq;
     set({ syncState: 'syncing' });
     try {
-      const { project, canvases, activeCanvas } = await api.getProject(projectId);
+      const { project, canvases, activeCanvas, draftScope } = await api.getProject(projectId, needsDraftScope(get()));
       if (navSeq !== workspaceNavSeq) {
         return { ok: false, stale: true };
       }
@@ -2004,14 +2009,8 @@ function createAppStore(
       let targetCanvasId = canvasId ?? fallbackCanvasId;
 
       const canvasMap = { ...get().canvases };
-      if (canvases) {
-        for (const c of canvases) {
-          canvasMap[canvasKey(projectId, c.id)] = c;
-        }
-      }
-      if (activeCanvas) {
-        canvasMap[canvasKey(projectId, activeCanvas.id)] = activeCanvas;
-      }
+      for (const c of canvases ?? []) canvasMap[canvasKey(projectId, c.id)] = c;
+      if (activeCanvas) canvasMap[canvasKey(projectId, activeCanvas.id)] = activeCanvas;
 
       if (!canvases?.some(doc => doc.id === targetCanvasId) && activeCanvas?.id !== targetCanvasId) {
         try {
@@ -2041,6 +2040,7 @@ function createAppStore(
         if (canvasMap[key]) rememberCanvasBase(undefined, canvasMap[key]);
         return {
           route: 'workspace',
+          startupDraftScope: draftScope,
           projects: state.projects.some((p) => p.id === project.id)
             ? state.projects.map((p) => (p.id === project.id ? project : p))
             : [project, ...state.projects],
@@ -2120,21 +2120,20 @@ function createAppStore(
   createProject: async (input) => {
     const lifetime = accountLifetime;
     workspaceNavSeq += 1;
-    const { project, canvas } = await api.createProject({
+    const { project, canvas, draftScope } = await api.createProject({
       name: input.name,
       kind: input.kind ?? 'short-drama',
       aspectRatio: input.aspectRatio ?? get().defaultAspectRatio,
       description: input.description,
-      initialPrompt: input.initialPrompt, draftId: input.draftId,
-    });
+      initialPrompt: input.initialPrompt, draftId: input.draftId, source: input.source, entryId: input.entryId,
+    }, needsDraftScope(get()));
 
     const targetCanvasId = canvas?.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';
 
     set((state) => ({
+      startupDraftScope: draftScope,
       projects: [project, ...state.projects.filter((p) => p.id !== project.id)],
-      openProjectIds: state.openProjectIds.includes(project.id)
-        ? state.openProjectIds
-        : [...state.openProjectIds, project.id],
+      openProjectIds: state.openProjectIds.includes(project.id) ? state.openProjectIds : [...state.openProjectIds, project.id],
       activeProjectId: project.id,
       activeCanvasId: targetCanvasId,
       viewMode: 'canvas',
@@ -3893,7 +3892,7 @@ function createAppStore(
     const attempt = ++loginAttempt;
     ++accountRequest;
     stopLoginPoll?.();
-    openLoginTab = false;
+    fallbackLoginId = undefined;
     set({ loginNotice: 'starting' });
     try {
       await api.cancelAccountLogin(id);
@@ -3931,7 +3930,6 @@ function createAppStore(
     const version = ++accountRequest;
     if (localLogin) {
       lastLoginHook = hookId;
-      openLoginTab = true;
       set({ loginNotice: 'starting', loginIncomplete: false });
     }
     const result = await changingAccount(capabilities.auth.login(
@@ -3945,6 +3943,8 @@ function createAppStore(
       return false;
     }
     const { account, started } = result.data;
+    const loginId = account?.local?.loginId;
+    if (localLogin && loginId !== get().accountStatus?.loginId) fallbackLoginId = loginId;
     if (localLogin && version !== accountRequest) {
       if (get().loginNotice === 'starting') set({ loginNotice: undefined });
       await get().refreshAccount(true, { skipModels: true });
@@ -3978,7 +3978,7 @@ function createAppStore(
     ++loginAttempt;
     const version = ++accountRequest;
     cancelCheckout();
-    openLoginTab = false;
+    fallbackLoginId = undefined;
     set({ sessionExpired: false, loginNotice: undefined, loginIncomplete: false });
     trackUiClick('account', 'signout_click');
     const result = await changingAccount(capabilities.auth.logout());
@@ -4085,7 +4085,7 @@ function createAppStore(
       );
       return false;
     }
-    const defaultModels = { ...get().userSettings.defaultModels, [model.modality]: model.id };
+    const defaultModels = { [model.modality]: model.id };
     try {
       const version = permissionVersion;
       const userSettings = settingsSnapshot(await api.updateSettings({ defaultModels }), version);
@@ -4735,10 +4735,9 @@ function createAppStore(
     set({ canvasScrollbarMode });
   },
 
-  openPricingPage: (hookId, viaLink = false) => {
+  openPricingPage: (hookId, viaLink = false, campaign) => {
     if (!showPricing(get())) return;
-    const area = hookId === 'sidebar_pricing' ? 'sidebar' : hookId === 'home_banner_pricing' ? 'home_banner' : 'canvas_header';
-    trackUiClick(area, 'open_pricing', { hook_id: hookId, nav_target: 'pricing' });
+    trackUiClick(pricingPageAreas[hookId], 'open_pricing', { hook_id: hookId, nav_target: 'pricing', ...campaign });
     // NavLink owns link navigation, including modified clicks and new tabs.
     if (!viaLink) navigateApp(homeTabToPath('pricing'));
   },

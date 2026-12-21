@@ -1,5 +1,6 @@
 import { BRAND } from '../../shared/brand.ts';
 import { storageGroups, type StorageAction, type StorageGroup } from '../../shared/storage-contract.ts';
+import { isAutomatedUserAgent } from '../../shared/tracking-guards.ts';
 import { parseUpdateReady } from './components/updates/updateReadyState.ts';
 import { parseUpdateStatus } from '../../shared/update-status.ts';
 import type {
@@ -78,6 +79,11 @@ interface HostWindow {
 
 export function desktopCanvasDrafts() {
   return typeof window !== 'undefined' ? (window as HostWindow).__OPENTV_DESKTOP__?.canvasDrafts : undefined;
+}
+
+export function isAutomatedBrowserAgent(): boolean {
+  if (typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__) return false;
+  return typeof navigator !== 'undefined' && isAutomatedUserAgent(navigator.userAgent);
 }
 
 // Local extensions. The platform's chrome@1 does not define desktop IPC methods.

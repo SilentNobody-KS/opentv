@@ -37,7 +37,7 @@ export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
           ((engine === 'stream' || engine === 'duplex') && canTryStreaming(status)) || status.sensevoiceReady || status.whisperReady) {
         await start(status, signal);
       } else {
-        setMicNotice('model');
+        setMicNotice(status.transcriptionConfigured ? 'unreachable' : 'model');
       }
     } catch {
       if (!signal.aborted) setMicNotice('unreachable');

@@ -3,6 +3,9 @@ import type { Socket } from 'node:net';
 import type { MiddlewareHandler } from 'hono';
 import { hostedApiPrefix, standaloneApiPrefix } from '../shared/api-prefix.ts';
 
+const readGraceMs = 300;
+const maxDrainMs = 3000; // Leave room before the desktop's 3.5 s forced stop.
+
 function eventStream(path: string) {
   return path === '/mcp' || [standaloneApiPrefix, hostedApiPrefix].some(prefix =>
     path.startsWith(prefix + '/') && /^\/(?:projects\/[^/]+\/agent\/sessions\/[^/]+\/)?events$/.test(path.slice(prefix.length)));
@@ -84,21 +87,38 @@ export function httpShutdown(server: Server) {
         server.close(error => error ? reject(error) : resolve());
       }) : Promise.resolve();
       shutdown.abort();
+      const deadline = performance.now() + maxDrainMs;
+      const progress = new WeakMap<ServerResponse, number>();
       for (const [socket, active] of connections) {
         if (!active.size && !socket.bytesRead) socket.destroy();
+        // Only the head response can be writing to an HTTP/1 socket. Never
+        // credit its bytes to a later request on the same connection.
+        const head = active.keys().next().value;
+        if (head?.req.method === 'GET') progress.set(head, socket.bytesWritten);
         const last = [...active.keys()].at(-1);
         if (last && !last.headersSent) last.setHeader('Connection', 'close');
       }
       // Give partial headers and reads a short grace period. Destroying a
       // stalled response cancels the adaptor's reader, including file streams.
       const saved = Promise.allSettled(writes);
-      const timer = setTimeout(() => {
+      let timer = setTimeout(checkReads, readGraceMs);
+      function checkReads() {
         graceExpired = true;
+        const remaining = deadline - performance.now();
+        let draining = false;
         for (const [socket, active] of connections) {
+          const head = active.keys().next().value;
+          const previous = head && progress.get(head);
+          if (remaining > 0 && head?.headersSent && previous !== undefined && socket.bytesWritten > previous) {
+            progress.set(head, socket.bytesWritten);
+            draining = true;
+            continue;
+          }
           if (!active.size) socket.destroy();
           else cancelStalledRead(socket, active);
         }
-      }, 300);
+        if (draining) timer = setTimeout(checkReads, Math.min(readGraceMs, remaining));
+      }
       try {
         await Promise.all([stopped, saved]);
       } finally {

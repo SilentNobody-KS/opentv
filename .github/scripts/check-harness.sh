@@ -13,7 +13,8 @@ base=${1:-}
 if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
   base="refs/remotes/origin/${DEFAULT_BRANCH:-main}"
 fi
-# verify compares from the merge base, which can be HEAD itself on main.
+# An integration ref containing HEAD is valid for full-tree verify --ci.
+# Our changed-file gate would silently skip lint on that empty diff.
 if ! ancestor=$(git merge-base HEAD "$base" 2>/dev/null) || [[ "$ancestor" == "$(git rev-parse HEAD)" ]]; then
   unverified "No usable comparison base. Fetch the previous tip or run against a branch with a distinct merge base."
 fi
@@ -24,7 +25,8 @@ fi
 report="$RUNNER_TEMP/harness.json"
 status=0
 # Default verify lints changed JS/TS and runs the size and baseline ratchets.
-# --ci would lint the entire tree, including unrelated legacy parser errors.
+# --ci (required by --result-file) includes unrelated existing violations.
+# --advisory would also turn confirmed findings into process exit 0.
 timeout -k 5s 120s node_modules/.bin/od-harness verify --base "$base" --format json \
   > "$report" 2> "$report.stderr" || status=$?
 
@@ -34,34 +36,24 @@ echo "::stop-commands::$token"
 cat "$report" "$report.stderr" || true
 printf '\n::%s::\n' "$token"
 
-# alpha.1 can fail before emitting JSON. Keep requiring a matching report
-# for 0/1 with alpha.2's exit contract. Exit 2 never requires a report.
+# Default verify writes a single JSON report for clean and findings.
+# Exit 2 can occur before a report exists. Never infer success from stdout.
 case "$status" in
-  0)
-    jq -se 'length == 1 and (.[0] | .exitCode == 0 and .ok == true)' "$report" >/dev/null ||
-      unverified "od-harness returned an invalid success report. See the verification log."
-    exit 0
-    ;;
-  1)
-    jq -se 'length == 1 and (.[0] |
-      .exitCode == 1 and .ok == false and
-      any(.diagnostics[]; .severity != "notice" and (.kind | type == "string"))
-    )' "$report" >/dev/null ||
-      unverified "od-harness failed without a valid findings report. See the verification log."
+  0|1)
+    jq -se --argjson status "$status" '
+      length == 1 and (.[0] |
+        .exitCode == $status and .ok == ($status == 0) and
+        (.diagnostics | type == "array") and
+        (if $status == 0 then all(.diagnostics[]; .severity == "notice")
+         else any(.diagnostics[]; .severity != "notice" and (.kind | type == "string"))
+         end)
+      )' "$report" >/dev/null ||
+      unverified "Invalid or inconsistent od-harness report (exit $status). See the verification log."
+    if [[ "$status" == 0 ]]; then exit 0; fi
     ;;
   2) unverified "od-harness could not complete verification (exit 2). See the verification log." ;;
   *) unverified "od-harness failed to start or finish (exit $status). See the verification log." ;;
 esac
-
-# One-time adoption of the debt already on main. Pin both Git blobs so
-# even a single extra suppression cannot ride along with this transition.
-baseline=oxlint-suppressions.json
-if [[ $(git rev-parse "$base:$baseline") == 77a7f9bc63abe8aea91ccb3f0261989649304fdb &&
-      $(git hash-object "$baseline") == 2683d2e35daad7a68cc45b0985876a4e976f7676 ]] &&
-   jq -e 'all(.diagnostics[]; .severity == "notice" or .kind == "suppression-growth")' "$report" >/dev/null; then
-  echo "Harness accepted the initial suppression snapshot for existing code." >> "$GITHUB_STEP_SUMMARY"
-  exit 0
-fi
 
 jq -r '
   def cell: gsub("[|`\r\n]"; " ") | "`\(.)`";

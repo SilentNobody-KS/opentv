@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { useMembership } from '../billing/useMembership';
+import { benefitLabel } from '../billing/MembershipView';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiLockLine from 'open-design-ui/icons/lock-line';
@@ -67,7 +69,15 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
   onOpenLocalH3Settings,
   onOpenLocalAgentsSettings,
 }) => {
+  const view = useMembership(modelTab === 'video' && pricing && !!accountStatus?.signedIn);
+  const [expanded, setExpanded] = useState<string>();
   const renderModelRow = (m: ModelDescriptor) => {
+    const slug = m.providerKind === 'opendesign-account' ? m.id.replace(/^opendesign:/, '') : undefined;
+    const benefits = view.grants.filter(grant => grant.model === slug);
+    const top = benefits[0];
+    const percent = view.data?.discounts.find(row => row.model === slug)?.discountPercent;
+    const tag = top?.kind === 'unlimited' ? view.text.unlimited
+      : top ? view.text.off(top.discountPercent) : percent ? view.text.off(percent) : undefined;
     const available = isModelAvailable(m);
     const active = available && (m === currentModel || (currentModel !== undefined && modelKey(m) === modelKey(currentModel)));
     const meta = getModelPresentation(m);
@@ -77,7 +87,7 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
       m.priceLabel ??
       (meta.powerCredits !== undefined ? `⚡ ${meta.powerCredits}` : undefined);
 
-    return (
+    const button = (
       <Button
         key={modelKey(m)}
         type="button"
@@ -147,6 +157,15 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
         </div>
       </Button>
     );
+    if (!tag || !available) return button;
+    const open = expanded === m.id;
+    return <div key={modelKey(m)} className="tm-picker-item">
+      {button}
+      {top ? <Button variant="plain" size="xs" aria-expanded={open} onClick={() => setExpanded(open ? undefined : m.id)}>
+        {tag} ⓘ
+      </Button> : <span className="otv-model-tag" data-tone="value">{tag}</span>}
+      {top && open && benefits.map(g => <div className="tm-picker-info" key={JSON.stringify(g)}>{benefitLabel(g, view)}</div>)}
+    </div>;
   };
 
   const renderIncompatibleModelRow = ({ model: m, plan }: IncompatibleModelEntry) => {
@@ -230,10 +249,10 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
         <div className="otv-seg-tabs">
           {(
             [
-              { id: 'text', label: isZh ? '文本' : 'Text' },
-              { id: 'image', label: isZh ? '图片' : 'Image' },
-              { id: 'video', label: isZh ? '视频' : 'Video' },
-              { id: 'audio', label: isZh ? '音频' : 'Audio' },
+              { id: 'text', label: view.text.text },
+              { id: 'image', label: view.text.image },
+              { id: 'video', label: view.text.video },
+              { id: 'audio', label: view.text.audio },
             ] as const
           ).map((m) => (
             <Button

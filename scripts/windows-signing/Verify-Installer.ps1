@@ -57,7 +57,8 @@ if ($entries.Count -ne 1 -or $entries[0].Publisher -cne $publisher) {
 }
 
 foreach ($file in 'OpenTV.exe', 'Uninstall OpenTV.exe', 'resources/app-server/media/ffmpeg.exe',
-                  'resources/app-server/media/ffprobe.exe', 'resources/app-server/connector/vela.exe') {
+                  'resources/app-server/media/ffprobe.exe', 'resources/app-server/connector/vela.exe',
+                  'resources/app-server/resolver/yt-dlp.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing installed $file" }
 }
 Get-ChildItem -LiteralPath $root -File -Recurse -Force |
@@ -65,3 +66,20 @@ Get-ChildItem -LiteralPath $root -File -Recurse -Force |
     ForEach-Object {
         Test-SignedFile $_.FullName ([IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/'))
     }
+
+# Exercise the installed, signed one-file executable, including library extraction.
+$baseline = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../shared/yt-dlp.json') | ConvertFrom-Json
+$info = [Diagnostics.ProcessStartInfo]::new((Join-Path $root 'resources/app-server/resolver/yt-dlp.exe'))
+$info.UseShellExecute = $false
+$info.RedirectStandardOutput = $true
+$info.Arguments = '--ignore-config --no-plugin-dirs --version'
+$tool = [Diagnostics.Process]::Start($info)
+try {
+    if (!$tool.WaitForExit(30000)) {
+        $tool.Kill($true)
+        throw 'Installed resolver timed out.'
+    }
+    if ($tool.ExitCode -ne 0 -or $tool.StandardOutput.ReadToEnd().Trim() -cne $baseline.version) {
+        throw 'Installed resolver version check failed.'
+    }
+} finally { $tool.Dispose() }
