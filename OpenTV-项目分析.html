@@ -1,0 +1,799 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenTV 项目分析 · nexu-io/opentv v0.1.4</title>
+<style>
+  :root{
+    --bg:#0a0c10; --bg2:#0e1116; --card:#141820; --card2:#181d26;
+    --line:#232a35; --txt:#e6ebf2; --dim:#8d97a8; --dim2:#6b7688;
+    --acc:#7c5cff; --acc2:#35e0c8; --warn:#ffb454; --bad:#ff6b6b; --good:#4ade80;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:
+      radial-gradient(1200px 600px at 12% -8%, rgba(124,92,255,.14), transparent 60%),
+      radial-gradient(900px 500px at 92% 4%, rgba(53,224,200,.10), transparent 60%),
+      var(--bg);
+    color:var(--txt);
+    font-family:"Noto Sans SC","Microsoft YaHei","PingFang SC",-apple-system,"Segoe UI",Roboto,sans-serif;
+    line-height:1.75; font-size:15px; letter-spacing:.2px;
+  }
+  a{color:var(--acc2); text-decoration:none; border-bottom:1px dashed rgba(53,224,200,.35)}
+  a:hover{color:#8df3e5; border-bottom-color:#8df3e5}
+  code,kbd,pre{font-family:"JetBrains Mono","Cascadia Code",Consolas,monospace}
+  code{background:#1c2230; color:#c7d2fe; padding:1px 6px; border-radius:5px; font-size:13px}
+  .wrap{max-width:1080px; margin:0 auto; padding:0 22px}
+
+  /* hero */
+  .hero{padding:56px 0 26px; border-bottom:1px solid var(--line)}
+  .eyebrow{display:flex; align-items:center; gap:10px; color:var(--dim); font-size:12.5px; letter-spacing:1.6px; text-transform:uppercase}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--acc2);box-shadow:0 0 12px var(--acc2)}
+  h1{margin:14px 0 8px; font-size:clamp(28px,4.4vw,44px); line-height:1.25; letter-spacing:-.5px}
+  h1 .em{background:linear-gradient(92deg,#a78bfa,#35e0c8 70%); -webkit-background-clip:text; background-clip:text; color:transparent}
+  .sub{color:var(--dim); font-size:15.5px; max-width:820px}
+  .metaline{display:flex; flex-wrap:wrap; gap:8px; margin-top:20px}
+  .chip{background:#151a23; border:1px solid var(--line); color:var(--dim); font-size:12.5px; padding:5px 11px; border-radius:999px}
+
+  /* nav */
+  nav.tabs{position:sticky; top:0; z-index:20; background:rgba(10,12,16,.86); backdrop-filter:blur(12px); border-bottom:1px solid var(--line)}
+  nav.tabs .wrap{display:flex; gap:6px; overflow-x:auto; padding:10px 22px}
+  nav.tabs a{color:var(--dim); border:0; font-size:13px; white-space:nowrap; padding:6px 11px; border-radius:8px}
+  nav.tabs a:hover{background:#171c25; color:var(--txt)}
+
+  section{padding:46px 0 8px}
+  h2{font-size:23px; margin:0 0 6px; letter-spacing:-.2px; display:flex; align-items:center; gap:10px}
+  h2 .n{font-size:12px; color:var(--acc); border:1px solid rgba(124,92,255,.4); background:rgba(124,92,255,.12); padding:1px 8px; border-radius:6px; letter-spacing:1px}
+  h3{font-size:16.5px; margin:26px 0 8px; color:#d7e0ee}
+  .lead{color:var(--dim); margin:0 0 18px; max-width:900px}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0; padding-left:22px}
+  li{margin:6px 0; color:#cbd4e1}
+  li b, p b{color:#fff}
+
+  .grid{display:grid; gap:14px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media(max-width:860px){.g2,.g3,.g4{grid-template-columns:1fr}}
+
+  .card{background:linear-gradient(180deg,var(--card),var(--bg2)); border:1px solid var(--line); border-radius:14px; padding:16px 18px}
+  .card .t{font-size:13px; color:var(--dim2); letter-spacing:1px; text-transform:uppercase}
+  .card .v{font-size:26px; font-weight:700; margin-top:6px; color:#fff}
+  .card .d{font-size:12.5px; color:var(--dim); margin-top:4px}
+  .card.hl{border-color:rgba(124,92,255,.45); background:linear-gradient(180deg,rgba(124,92,255,.12),rgba(14,17,22,.9))}
+  .card.ok{border-color:rgba(74,222,128,.35)}
+  .card.warn{border-color:rgba(255,180,84,.35)}
+
+  table{width:100%; border-collapse:collapse; margin:14px 0 6px; font-size:13.5px}
+  th,td{text-align:left; padding:9px 11px; border-bottom:1px solid var(--line); vertical-align:top}
+  th{color:var(--dim); font-weight:500; font-size:12.5px; letter-spacing:.6px; background:#12161d}
+  tr:last-child td{border-bottom:0}
+  td span{display:inline}
+  .num{font-variant-numeric:tabular-nums; color:#e9eef6}
+  .tag{display:inline-block; font-size:11.5px; padding:1px 7px; border-radius:5px; border:1px solid}
+  .tag.g{color:var(--good); border-color:rgba(74,222,128,.4); background:rgba(74,222,128,.08)}
+  .tag.y{color:var(--warn); border-color:rgba(255,180,84,.4); background:rgba(255,180,84,.08)}
+  .tag.r{color:var(--bad); border-color:rgba(255,107,107,.4); background:rgba(255,107,107,.08)}
+  .tag.p{color:#b9a6ff; border-color:rgba(124,92,255,.45); background:rgba(124,92,255,.1)}
+
+  pre{background:#0c1015; border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-x:auto; font-size:12.8px; line-height:1.7; color:#c9d6e6}
+  pre .c{color:#5f6b7d}
+  pre .k{color:#c084fc}
+  pre .s{color:#7ee2c4}
+  .note{background:rgba(124,92,255,.07); border-left:3px solid var(--acc); border-radius:0 10px 10px 0; padding:12px 16px; color:#c9d3e2; font-size:13.6px; margin:16px 0}
+  .note.w{background:rgba(255,180,84,.06); border-left-color:var(--warn)}
+  .note.e{background:rgba(255,107,107,.06); border-left-color:var(--bad)}
+
+  figure{margin:18px 0}
+  figure img{width:100%; border-radius:12px; border:1px solid var(--line); display:block}
+  figcaption{font-size:12.5px; color:var(--dim2); margin-top:8px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap}
+  .gallery{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+  @media(max-width:760px){.gallery{grid-template-columns:1fr}}
+  .gallery figure{margin:0}
+
+  .top{display:inline-block; margin:22px 0 0; font-size:12.5px; color:var(--dim2); border:1px solid var(--line); border-radius:8px; padding:4px 10px}
+  .top:hover{color:var(--txt); border-color:#39424f}
+
+  .score{display:flex; align-items:baseline; gap:8px}
+  .score .big{font-size:34px; font-weight:800; color:#fff; line-height:1}
+  .score .of{color:var(--dim2); font-size:13px}
+  .bar{height:6px; border-radius:99px; background:#1b212b; margin-top:9px; overflow:hidden}
+  .bar i{display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,var(--acc),var(--acc2))}
+
+  footer{margin-top:50px; padding:26px 0 60px; border-top:1px solid var(--line); color:var(--dim2); font-size:12.5px}
+  .kv{display:grid; grid-template-columns:150px 1fr; gap:6px 14px; font-size:13.4px}
+  @media(max-width:640px){.kv{grid-template-columns:1fr}}
+  .kv .k2{color:var(--dim2)}
+</style>
+</head>
+<body>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="eyebrow"><span class="dot"></span><span>项目解剖 · 本地优先 AI 短剧生产系统</span></div>
+    <h1>nexu-io/opentv<br><span class="em">不是"视频工具"，是把短剧生产做成可编排的作业系统</span></h1>
+    <p class="sub">已把仓库拉到本地 <code>D:\项目\openTV</code>（1780 个文件 / 191 MB），读完 README、AGENTS、产品规格、provider 层与发布说明后给出的判断。全文数据来自本地代码实测，官方宣传口径单独标注。</p>
+    <div class="metaline">
+      <span class="chip">最新标签 v0.1.4</span>
+      <span class="chip">最新提交 2026-12-17 · #562</span>
+      <span class="chip">Apache-2.0</span>
+      <span class="chip">Star ≈ 1.1k（shields 实测）</span>
+      <span class="chip">Node ≥ 22.19 / npm ≥ 11.10</span>
+      <span class="chip">端口 41730</span>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs">
+  <div class="wrap">
+    <a href="#verdict">结论</a>
+    <a href="#what">定位</a>
+    <a href="#arch">架构实测</a>
+    <a href="#diff">差异点</a>
+    <a href="#local">本地算力</a>
+    <a href="#cost">成本账</a>
+    <a href="#fit">本机体检</a>
+    <a href="#risk">风险</a>
+    <a href="#howto">怎么用</a>
+    <a href="#flow">操作清单</a>
+    <a href="#cheat">速查</a>
+  </div>
+</nav>
+
+<!-- ===== 一、结论 ===== -->
+<section id="verdict">
+  <div class="wrap">
+    <h2><span class="n">01</span>一句话结论</h2>
+    <p class="lead">值得装、更值得拆代码；但别把它当成"零成本短剧工厂"。它的真正价值是<b>把"画布状态 + Agent 可读写 + 本地算力路由"这三件事焊在一起</b>——这是一个 DAG 作业系统，模型只是可替换的执行器。</p>
+
+    <div class="grid g2">
+      <div class="card hl">
+        <div class="t">最适合你的用法</div>
+        <p style="margin:8px 0 0;color:#dfe6f1">用它的 <b>FreeVideo 适配器（本机已指到 8189）</b> 把本地出图出片接到一条可回溯的画布流水线上，<br>同时用它的 <b>MCP 接口</b> 让已有 Agent 直接下"拆镜 → 出图 → 出片 → 拼片"的指令，而不是你自己写编排脚本。</p>
+      </div>
+      <div class="card">
+        <div class="t">最容易被误读的地方</div>
+        <p style="margin:8px 0 0;color:#dfe6f1">"1/10 成本"成立的前提是<b>用它的便宜模型混搭</b>（H3 Dev $0.015/s + Nano Banana $0.017/张），不是"开源所以免费"。<br>纯本地那条路官方标 134 GB 参考权重，但社区量化版（Q2_K 6.3 GB + 四步加速）已能跑，本机就是这套。</p>
+      </div>
+    </div>
+
+    <h3>六维评分（我的判断，非官方）</h3>
+    <table>
+      <thead><tr><th style="width:150px">维度</th><th style="width:120px">评分</th><th>依据</th></tr></thead>
+      <tbody>
+        <tr><td><span>工程完成度</span></td><td><div class="score"><span class="big">8.5</span><span class="of">/10</span></div><div class="bar"><i style="width:85%"></i></div></td><td><span>服务端 7.6 万行、前端 10.5 万行、<b>253 个测试文件 / 10.8 万行测试</b>；有 lint 抑制基线、尺寸预算、离线测试脚本、发布校验脚本。这在 0.1.x 项目里罕见。</span></td></tr>
+        <tr><td><span>架构清晰度</span></td><td><div class="score"><span class="big">8.0</span><span class="of">/10</span></div><div class="bar"><i style="width:80%"></i></div></td><td><span>shared / server / web / desktop / mcp 五层职责干净，AGENTS.md 写清每层规则；磁盘即数据库（project.json + canvas.json），没有黑盒 DB。</span></td></tr>
+        <tr><td><span>对你的可复用性</span></td><td><div class="score"><span class="big">8.5</span><span class="of">/10</span></div><div class="bar"><i style="width:85%"></i></div></td><td><span>原生支持 ComfyUI / FreeVideo / SGLang 三类本地服务，支持自定义工作流模板注入（见 05 节），和你现有 <code>E:\AIGC studio</code> 栈是同一套思路。</span></td></tr>
+        <tr><td><span>成熟度 / 稳定性</span></td><td><div class="score"><span class="big">5.5</span><span class="of">/10</span></div><div class="bar"><i style="width:55%"></i></div></td><td><span>版本才 0.1.4，见证改名（OpenDesign TV → OpenTV）、Schema v1 限制、星标 1.1k，踩坑基本靠自己读码。</span></td></tr>
+        <tr><td><span>商业闭环设计</span></td><td><div class="score"><span class="big">7.0</span><span class="of">/10</span></div><div class="bar"><i style="width:70%"></i></div></td><td><span>BYOK 全开放，但内置 OpenDesign Go 订阅、vela 登录、积分/用量页、定价页——是"开源引流 + 云网关变现"的标准结构，用之前要清醒。</span></td></tr>
+        <tr><td><span>隐私/自主可控</span></td><td><div class="score"><span class="big">6.5</span><span class="of">/10</span></div><div class="bar"><i style="width:65%"></i></div></td><td><span>项目文件全在本地、可导出 zip；但<b>遥测默认开启</b>（tracert-analytics.com），模板库默认走云端 CDN。</span></td></tr>
+      </tbody>
+    </table>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 二、定位 ===== -->
+<section id="what">
+  <div class="wrap">
+    <h2><span class="n">02</span>它到底是什么</h2>
+    <p class="lead">官方定位：Higgsfield / LibTV 的开源本地替代，面向 ReelShort、DramaBox、红果短剧等平台的短剧与漫剧创作工具。翻译成工程语言：<b>一个以无限画布为状态机的多模态流水线 + 一个把流水线暴露给外部 Agent 的 MCP 层 + 一套导演类 Skill 文档</b>。</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="t">① Studio（画布）</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.4px">Web + Electron 双形态。首页、画布、故事板、剪辑时间线、3D 导演台、素材库、互动影游工作台、MCP 配置页、设置、用量、定价——17 个页面。</p></div>
+      <div class="card"><div class="t">② MCP（无头接口）</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.4px">README 标称 49 个工具（我在代码里定位到 42 处工具注册），覆盖项目、画布、节点、执行、资产、模板、3D、成片。stdio 与 Streamable HTTP 双通道。</p></div>
+      <div class="card"><div class="t">③ Skills（导演方法论）</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.4px"><code>skills/</code> 下 18 个技能目录：短剧、漫剧、改编、3D 白模、镜头设计、动作编排、MV 分镜、带货 UGC、游戏 PV……都是给 Agent 读的作业指导书。</p></div>
+    </div>
+
+    <figure>
+      <img src="docs/assets/readme/workspace.zh-CN.webp" alt="OpenTV 创作画布">
+      <figcaption><span>创作画布：左侧角色/服装参考，中间场景与分镜，右侧视频镜头 + AI 导演助手（官方截图）</span><a href="file:///D:/项目/openTV/docs/assets/readme/workspace.zh-CN.webp" target="_blank">本地原图</a></figcaption>
+    </figure>
+
+    <h3>和你熟悉的那类工具的区别</h3>
+    <table>
+      <thead><tr><th style="width:150px">对比</th><th>普通 AI 视频工具</th><th>OpenTV</th></tr></thead>
+      <tbody>
+        <tr><td><span>产物形态</span></td><td><span>一条 mp4 / 一张图</span></td><td><span>一个工程目录：<code>project.json</code> + <code>canvases/*.canvas.json</code> + <code>assets/{characters,images,videos,audio,scripts}</code>，可 zip 交付、可回滚</span></td></tr>
+        <tr><td><span>编辑粒度</span></td><td><span>重跑整段</span></td><td><span>单节点重跑、同镜 A/B 多模型对比、每个节点保留历史 take（v1/v2…）</span></td></tr>
+        <tr><td><span>谁来编排</span></td><td><span>人点鼠标</span></td><td><span>人或任意本地编程 Agent（22 个 BYOA 适配），Agent 通过 MCP 原子写画布，带 <code>expectedRevision</code> 乐观锁防并发覆盖</span></td></tr>
+        <tr><td><span>算力位置</span></td><td><span>厂商云</span></td><td><span>云 API（AtlasCloud/Fal/WaveSpeed/OpenAI 兼容）与本地（ComfyUI/FreeVideo/SGLang/h3.c/h3-ncnn）可混用</span></td></tr>
+      </tbody>
+    </table>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 三、架构实测 ===== -->
+<section id="arch">
+  <div class="wrap">
+    <h2><span class="n">03</span>架构与代码实测</h2>
+    <p class="lead">下面的数字是我在这台机器上 <code>git clone</code> 后逐目录统计的，不是宣传口径——可以据此判断"哪里值得抄、哪里别碰"。</p>
+
+    <div class="grid g4">
+      <div class="card"><div class="t">总文件 / 体积</div><div class="v">1780</div><div class="d">191 MB（含 examples 媒体 52.9 MB、docs 图 32.7 MB）</div></div>
+      <div class="card"><div class="t">前端代码</div><div class="v">10.5万行</div><div class="d">web/ 524 文件 · React 19 + Vite 6 + Zustand</div></div>
+      <div class="card"><div class="t">服务端代码</div><div class="v">7.6万行</div><div class="d">server/ 215 文件 · Hono 5 + SSE + FFmpeg</div></div>
+      <div class="card"><div class="t">测试代码</div><div class="v">10.8万行</div><div class="d">tests/ 303 文件 · 253 个 *.test.ts</div></div>
+    </div>
+
+    <table>
+      <thead><tr><th style="width:130px">目录</th><th style="width:150px">实测规模</th><th>职责（读 AGENTS.md + 源码确认）</th></tr></thead>
+      <tbody>
+        <tr><td><span>server/</span></td><td><span class="num">215 文件 / 3.2 MB / 7.58 万行</span></td><td><span>本地 API（Hono）、项目存储、DAG 执行器、FFmpeg 封装、provider 网关、Streamable HTTP MCP</span></td></tr>
+        <tr><td><span>web/</span></td><td><span class="num">524 文件 / 8.1 MB / 10.49 万行</span></td><td><span>React 19 + <code>@xyflow/react</code> 无限画布、故事板、时间线、i18n（中/英）</span></td></tr>
+        <tr><td><span>desktop/</span></td><td><span class="num">197 文件 / 2.24 万行</span></td><td><span>Electron 壳，把 server 当 127.0.0.1 sidecar 拉起来；自带打包/签名/更新</span></td></tr>
+        <tr><td><span>shared/</span></td><td><span class="num">92 文件 / 1.9 万行</span></td><td><span>纯类型、模型预设、素材预设、埋点配置（零 Node 依赖，前后端共用）</span></td></tr>
+        <tr><td><span>mcp/ + server/mcp/</span></td><td><span class="num">3 + 19 文件</span></td><td><span>stdio 独立进程（stdout 只允许 JSON-RPC）+ HTTP 版；工具注册在 <code>server/mcp/tools.ts</code>（147 KB）</span></td></tr>
+        <tr><td><span>tests/</span></td><td><span class="num">303 文件 / 10.8 万行</span></td><td><span>离线夹具测试、E2E（puppeteer-core）、场景回归（SC-01…SC-12）</span></td></tr>
+        <tr><td><span>skills/</span></td><td><span class="num">42 文件 / 18 个技能</span></td><td><span>导演/短剧/漫剧/3D/镜头/带货等 SKILL.md，同时暴露为 MCP Resources</span></td></tr>
+        <tr><td><span>examples/</span></td><td><span class="num">52.9 MB</span></td><td><span>两套真机跑通的成片工程（赛博长安漫剧、霓虹雨短剧）+ 5 套 Sculta 3D 布景</span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>技术选型（几个值得注意的决定）</h3>
+    <ul>
+      <li><b>Node 直接跑 TypeScript</b>：全仓用 <code>--experimental-strip-types</code>，没有 tsc 产物、没有 bundler 挡在服务端前面——改一行就生效，代价是必须严格遵守 <code>erasableSyntaxOnly</code>（禁 enum、禁构造器参数属性）。</li>
+      <li><b>磁盘即数据库</b>：项目 = 一个真实文件夹，画布 = 一个 JSON，配合 <code>fs.watch</code> + SSE 推送。好处是随时能手工改、能用 git 管版本；坏处是并发写要靠 <code>canvasRevision</code> 乐观锁自己兜。</li>
+      <li><b>节点只有 7 类</b>：<code>text / script / director / image / video / audio / editor</code>。DAG 求值 + <code>director</code> 节点会自动长出新节点——这是"AI 导演"真正落地的地方，不是聊天框。</li>
+      <li><b>Electron 只当壳</b>：主进程不写业务，全部转发给本地 sidecar；所以 Web 版和桌面版能力几乎一致，源码模式足够调试。</li>
+    </ul>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 四、差异点 ===== -->
+<section id="diff">
+  <div class="wrap">
+    <h2><span class="n">04</span>五个真正的差异点</h2>
+    <p class="lead">同赛道开源项目不少（Toonflow、WaooWaoo、BeefTV、Nomi 都被它列为参考）。它能站住的是这五件工程活：</p>
+
+    <div class="grid g2">
+      <div class="card"><div class="t">① Agent 可写的画布</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">不是"AI 聊天 + 手动摆节点"，而是给 Agent 一套原子工具（增删节点、连边、批建 DAG、执行、取消、查任务），并强制传 <code>expectedRevision</code>。多个 Agent 同时改一张画布不会互相踩。</p></div>
+      <div class="card"><div class="t">② 一致性锁（角色/画风）</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px"><code>opentv_extract_entities</code> 抽角色/场景/道具 + 音色，然后把参考帧与视觉设定<b>自动注入下游所有生图和 Ref2V 节点</b>。这是短剧能不能"看下去"的关键，多数项目靠人肉贴参考图。</p></div>
+      <div class="card"><div class="t">③ 同镜 A/B + take 版本</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">同一镜头并排跑两个模型（内置模板就有 <code>tpl-ab-compare-h3-happywan</code>），结果存成 v1/v2 可随时切回；任务结果未知时先"查旧单"再决定是否重下单——这条防重复扣费的设计很务实。</p></div>
+      <div class="card"><div class="t">④ 本地算力三档路由</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">ComfyUI（8188）与 FreeVideo（8189，内核同样是 ComfyUI）、SGLang（8000/30000）、h3.c / h3-ncnn（Vulkan，低显存）。检测逻辑在 <code>server/providers/local-video.ts</code>，我逐行看过，是真的实现了 <code>/prompt</code> 提交 + <code>/history</code> 轮询 + 产物下载。</p></div>
+      <div class="card"><div class="t">⑤ 成片工程化</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">FFmpeg 归一化画幅、混音、内嵌 SRT（mov_text），导出 <code>.opentv.zip</code>；还有 3D 白模分镜（Sculta，Rust，零 GPU）和互动影游分支剧本的校验/模拟/导出。</p></div>
+      <div class="card warn"><div class="t">不算差异点的地方</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">画质上限完全取决于你接的模型。它不训练模型，也不做后处理增强——想要"九头身、真皮肤"那种质感，还是得靠你本地 FLUX/Wan 的精调工作流。</p></div>
+    </div>
+
+    <div class="gallery" style="margin-top:16px">
+      <figure>
+        <img src="docs/assets/readme/studio/director-3d.zh-CN.webp" alt="3D 导演台">
+        <figcaption><span>3D 导演台：布景内摆位、选机位与焦距（官方截图）</span><a href="file:///D:/项目/openTV/docs/assets/readme/studio/director-3d.zh-CN.webp" target="_blank">本地原图</a></figcaption>
+      </figure>
+      <figure>
+        <img src="docs/assets/readme/studio/editor.zh-CN.webp" alt="剪辑工作台">
+        <figcaption><span>剪辑工作台：多轨对齐视频 / 配音 / BGM，一键导出（官方截图）</span><a href="file:///D:/项目/openTV/docs/assets/readme/studio/editor.zh-CN.webp" target="_blank">本地原图</a></figcaption>
+      </figure>
+    </div>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 五、本地算力 ===== -->
+<section id="local">
+  <div class="wrap">
+    <h2><span class="n">05</span>本地算力：这是对你最有价值的一节</h2>
+    <p class="lead">你的机器上已经有 FreeVideo（8189）和 ComfyUI（8188），<code>E:\ffmpeg\bin</code> 也在。OpenTV 的本地 provider 不是"远路线图"，是已经写好的适配器——<code>DEFAULT_LOCAL_H3_URL</code> 默认值 <code>http://127.0.0.1:8188</code>，本机已改用环境变量 <code>OPENTV_LOCAL_H3_URL</code> 指向 <b>8189</b>。</p>
+
+    <div class="note">
+      <b>两台引擎的差别（实测，不是猜的）：</b><br>
+      · <b>FreeVideo（8189）</b>：ComfyUI 内核 + 定制壳，用硬件友好的 int8 / nvfp4 量化权重，默认开"两段加速"（先半分辨率 8 步快出，再放大精修 3 步）。10 秒片 ≈ 7–8 分钟。<br>
+      · <b>8188 那套</b>（<code>D:\ComfyUI\ComfyUI-H3-V30</code>）：GGUF Q2_K 权重，每步都要现场反量化；导演台节点 <code>MiniMaxH3Director</code> 走 10 步 res_multistep，再叠一道 <code>MiniMaxH3DirectorRefine</code> 放大精修（1056×608），等于跑两遍。所以同样 10 秒要按小时算。<br>
+      <b>结论：接 FreeVideo（8189），不接 8188。</b>"白名单"只是禁掉第三方插件节点，FreeVideo 自带的 <code>FreeVideoGenerate / FreeVideoReference / SaveVideo</code> 都在，OpenTV 用这几个就够。<br>
+      <span style="color:var(--warn)">已做的改造：</span>OpenTV 原本按自己的猜测拼节点（<code>model / prompt / num_frames / fps</code>），和 FreeVideo 真实输入口（<code>text / seconds / two_pass</code>）对不上，提交会被拒。已按 <code>/object_info</code> 的真实规范改对口，并把宽高自动补齐 32 倍数、引擎地址改为可配置。
+    </div>
+
+    <div class="note">
+      <b>12 GB 显存的仲裁（2026-12-18 已落地）：</b><br>
+      FreeVideo 出片时要吃 7–9 GB，本地 Qwen3.6-35B 一开就是整卡，两者注定只能二选一。所以把<b>文本侧彻底移出显卡</b>：<br>
+      · OpenTV 的对话 / 剧本节点已指向 <b>FCC（8082，OpenAI 兼容）</b>——实测不是 Anthropic-only，<code>POST /v1/chat/completions</code> 直通，<code>/v1/models</code> 列出 <b>832 个模型</b>，探测延迟 <b>9 ms</b>。provider 名已改为「FCC 云端网关（8082 · 免费额度）」。<br>
+      · 顺带发现一个坑：原来那条 8091 路由的云兜底是 <b>MiniMax</b>，实测报 <code>402 insufficient balance</code>（余额不足）。所以以前"关掉本地大模型也能聊"其实不成立，现在改走 FCC 才真的成立。<br>
+      · 出片时如果还开着本地大模型，在脚本管家点「本地大模型」的停止即可（显卡模式切换本来就有这个入口），12 GB 全给 FreeVideo。
+    </div>
+
+    <table>
+      <thead><tr><th style="width:120px">引擎</th><th style="width:170px">触发方式</th><th>适用与注意事项</th></tr></thead>
+      <tbody>
+        <tr><td><span>comfyui</span></td><td><span>provider 备注写 <code>engine=comfyui</code></span></td><td><span>连你现有 ComfyUI。<b>默认会拼一个 MiniMax H3 的 API 工作流</b>（<code>MiniMaxH3Loader</code> + 采样 + 保存），并且会先探测 <code>/object_info</code> 看有没有 <code>FreeVideoMiniMaxH3</code> / <code>MiniMaxH3Generate</code> 节点来自动换图。</span></td></tr>
+        <tr><td><span>freevideo</span></td><td><span>默认（无备注）</span></td><td><span>桌面端可一键拉起 FreeVideo，Windows 要求 RTX 30 系+ / ≥8 GB 显存，二进制会校验 SHA-256 与 Authenticode。</span></td></tr>
+        <tr><td><span>sglang</span></td><td><span>备注写 <code>sglang</code></span></td><td><span>连 30000 / 8000 端口的 SGLang 视频服务，适合你已经跑起来的推理服务。</span></td></tr>
+        <tr><td><span>h3-ncnn</span></td><td><span><code>setup-h3.sh --engine h3-ncnn</code> 或便携包</span></td><td><span>Vulkan 低显存路线（4 GB 内存 + 6 GB 显存起），不需要 Python/CUDA；国内可加 <code>--mirror cn</code> 走 hf-mirror。</span></td></tr>
+        <tr><td><span>h3.c</span></td><td><span>桌面端安装器</span></td><td><span>主要是 macOS 15+ / Metal 路线，Windows 上不是首选。</span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>关键发现：可以把自己写的工作流塞进去</h3>
+    <p>只要设置环境变量 <code>OPENTV_LOCAL_H3_WORKFLOW</code> 指向一个 ComfyUI 的 <b>API 格式工作流 JSON</b>，它就会用你的图代替内置图，并做占位符替换（源码 <code>loadCustomWorkflowTemplate</code>，逐行确认过）：</p>
+<pre><span class="c"># 支持的占位符（写在 workflow JSON 的 inputs 里）</span>
+{{PROMPT}}  {{MODEL}}  {{WIDTH}}  {{HEIGHT}}  {{FRAMES}}  {{FPS}}  {{SEED}}
+{{FIRST_FRAME}}  {{LAST_FRAME}}  {{REF_IMAGE_1}}
+
+<span class="c"># 用法（当前 PowerShell 会话）</span>
+$env:OPENTV_LOCAL_H3_WORKFLOW = <span class="s">"D:\AIGC studio\workflows\my-i2v-api.json"</span>
+npm start</pre>
+    <div class="note">
+      这条通道的意义：<b>你不用改 OpenTV 一行代码，就能让你调好的 Wan / FLUX / 自定义采样链变成它画布里的 video 节点</b>。首帧图会先 <code>POST /upload/image</code> 上传到 ComfyUI，再替换 <code>{{FIRST_FRAME}}</code>——所以工作流里 LoadImage 节点的文件名要留占位符。
+    </div>
+    <div class="note w">
+      它<b>不识别</b> ComfyUI 的 UI 格式 JSON（含 nodes/links 的那种），必须是 API 格式（节点 id → class_type → inputs）。导出时用"Save (API Format)"。
+    </div>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 六、成本 ===== -->
+<section id="cost">
+  <div class="wrap">
+    <h2><span class="n">06</span>把"1/10 成本"算清楚</h2>
+    <p class="lead">官方给的对照表（下表前三行是其 README 口径，单价按秒/张计）。我按 60 秒、5 秒一镜、12 个镜头重算了一遍，结论比宣传保守但依然成立。</p>
+
+    <table>
+      <thead><tr><th style="width:230px">方案</th><th style="width:150px">单价</th><th style="width:130px">60s 单集</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td><span>海外云端旗舰（Artlist/Runway 口径）</span></td><td><span class="num">$0.37 – 0.50/s</span></td><td><span class="num">$25 – 50+</span></td><td><span>官方引用，未独立核实</span></td></tr>
+        <tr><td><span>闭源画布平台（Higgsfield/OpenArt/LibTV）</span></td><td><span class="num">$0.12 – 0.265/s</span></td><td><span class="num">$15 – 25+</span></td><td><span>官方引用，未独立核实</span></td></tr>
+        <tr><td><span>Seedance 2.5 官方 API 基准</span></td><td><span class="num">$0.125/s</span></td><td><span class="num">≈ $8.5</span></td><td><span>较可信的公开基准</span></td></tr>
+        <tr><td><span>OpenTV 标准混搭（happywan + magi-2）</span></td><td><span class="num">$0.045 – 0.080/s</span></td><td><span class="num">$3.0 – 5.1</span></td><td><span>表演力/长时序更好</span></td></tr>
+        <tr><td><span>OpenTV 省钱混搭（H3 Dev + Nano Banana 3）</span></td><td><span class="num">$0.015/s · $0.017/张</span></td><td><span class="num">$1.5 – 3.5</span></td><td><span>批量分镜主力</span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>我自己按 12 镜重算（含重试）</h3>
+    <table>
+      <thead><tr><th style="width:200px">项目</th><th style="width:170px">计算</th><th style="width:110px">一次过</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><span>图生视频 12 × 5s</span></td><td><span>12 × 5 × $0.015</span></td><td><span class="num">$0.90</span></td><td><span>H3 Dev 档</span></td></tr>
+        <tr><td><span>关键帧 12 张</span></td><td><span>12 × $0.017</span></td><td><span class="num">$0.20</span></td><td><span>Nano Banana 3</span></td></tr>
+        <tr><td><span>配音 12 句</span></td><td><span>12 × $0.004</span></td><td><span class="num">$0.05</span></td><td><span>Gemini Flash TTS</span></td></tr>
+        <tr><td><span>拆镜 / 实体抽取 LLM</span></td><td><span>约 20 万 token</span></td><td><span class="num">≈ $0.03</span></td><td><span>DeepSeek V4.1 Flash</span></td></tr>
+        <tr><td><span>成片合成</span></td><td><span>本地 FFmpeg</span></td><td><span class="num">$0</span></td><td><span>CPU 时间</span></td></tr>
+        <tr><td><span><b>合计（含 2–3 倍废片率）</b></span></td><td><span>× 2 ~ 3</span></td><td><span class="num">$2.4 – 3.5</span></td><td><span><b>这才是真实预算</b></span></td></tr>
+      </tbody>
+    </table>
+
+    <div class="note">
+      <b>钱不是省在"开源"，是省在"用便宜模型 + 自己拼装"。</b>同一条流水线换成 Seedance 2.5 或 Kling 4.5，成本立刻回到 $8–12 一集。<br>
+      另外别忘了隐性成本：<b>重试率</b>（口型、手部、跳帧）才是短剧真正的费用黑洞，OpenTV 的 take 机制和"先查旧单"设计，本质就是在压这一块。
+    </div>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 七、本机体检 ===== -->
+<section id="fit">
+  <div class="wrap">
+    <h2><span class="n">07</span>这台机器能不能跑（已体检）</h2>
+    <p class="lead">我在你的环境里实际查了依赖，结论：<b>能跑，但需要先升级 npm 一条</b>。源码模式即可，不必先装 Electron 桌面版。</p>
+
+    <table>
+      <thead><tr><th style="width:190px">检查项</th><th style="width:270px">实测</th><th style="width:90px">结论</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><span>Node.js</span></td><td><span class="num">v22.23.2</span></td><td><span class="tag g">通过</span></td><td><span>要求 ≥ 22.19.0</span></td></tr>
+        <tr><td><span>npm</span></td><td><span class="num">10.9.8</span></td><td><span class="tag g">实测可用</span></td><td><span>只报 <code>EBADENGINE</code> 警告，<b>603 个包 27 秒装完，不需要升级</b>（第一版这里判断过于保守）</span></td></tr>
+        <tr><td><span>FFmpeg / FFprobe</span></td><td><span class="num">E:\ffmpeg\bin\ffmpeg.exe</span></td><td><span class="tag g">通过</span></td><td><span>已在 PATH，无需再配；也可用 <code>FFMPEG_PATH</code> 显式指定</span></td></tr>
+        <tr><td><span>显卡（本地 H3）</span></td><td><span class="num">RTX 4070 12 GB</span></td><td><span class="tag g">达标</span></td><td><span>FreeVideo 要求 RTX 30 系+ / ≥ 8 GB；h3-ncnn 路线更省显存</span></td></tr>
+        <tr><td><span>磁盘（本地 H3）</span></td><td><span class="num">本机已有量化版 ≈ 30 GB</span></td><td><span class="tag g">无需下载</span></td><td><span>官方 fp16 全量 134 GB 是"从零装原厂权重"的量；本机已是 GGUF 量化 + 四步加速路线，见下表实测</span></td></tr>
+        <tr><td><span>端口</span></td><td><span class="num">41730</span></td><td><span class="tag g">不冲突</span></td><td><span>和脚本管家 8960、ComfyUI 8188 都不撞；占用会自动换端口</span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>本机已有的 H3 权重（实测，不是推测）</h3>
+    <p>我把 D / E 盘扫了一遍：<b>官方那 134 GB 你根本不用下</b>，本机已经是"量化 + 剪枝 + 四步加速"这条更实用的路线，一条完整链路齐了。</p>
+    <table>
+      <thead><tr><th style="width:230px">组件</th><th style="width:110px">体积</th><th>文件 / 说明</th></tr></thead>
+      <tbody>
+        <tr><td><span>主模型（图生视频+音频）</span></td><td><span class="num">6.26 GB</span></td><td><span><code>minimax_h3_fl2va_pruned-Q2_K.gguf</code> · 官方同部件是 61.7 GB，量化剪枝到 1/10</span></td></tr>
+        <tr><td><span>文本编码器</span></td><td><span class="num">16.97 GB</span></td><td><span><code>qwen3vl_32b_minimax_h3-Q4_K_M.gguf</code>（另有一套 <code>nvfp4_awq</code> 14.61 GB 在 FreeVideo 内）</span></td></tr>
+        <tr><td><span>出图模型（h3-image）</span></td><td><span class="num">19.54 GB</span></td><td><span><code>minimax_h3_image_pruned_int8_convrot.safetensors</code> + image VAE 1.09 GB · 这就是"FreeVideo 能出图"的来源</span></td></tr>
+        <tr><td><span>视频 VAE</span></td><td><span class="num">4.85 GB</span></td><td><span><code>minimax_h3_video_vae_fp16.safetensors</code></span></td></tr>
+        <tr><td><span>音频 VAE</span></td><td><span class="num">0.56 GB</span></td><td><span><code>minimax_h3_audio_vae_fp32.safetensors</code>（带声的关键）</span></td></tr>
+        <tr><td><span>四步加速 LoRA</span></td><td><span class="num">2.02 GB</span></td><td><span><code>fl2v_turbo_4step_v1.3_768p</code> 1.29 GB + <code>turbo_4step</code> 0.73 GB</span></td></tr>
+        <tr><td><span>FreeVideo 整体安装</span></td><td><span class="num">159.5 GB</span></td><td><span><code>E:\FreeVideo</code>（含自带 ComfyUI、engine、成品/配音/音效目录）</span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>部署现状（2026-12-18 已落地并跑通）</h3>
+    <table>
+      <thead><tr><th style="width:150px">项目</th><th>实际结果</th></tr></thead>
+      <tbody>
+        <tr><td><span>运行状态</span></td><td><span class="tag g">在线</span> <code>http://127.0.0.1:41730</code> · HTTP 200 · 首页与 <code>/assets</code> 静态资源均正常</td></tr>
+        <tr><td><span>运行时</span></td><td><span>系统 Node <b>v25.9.0</b>（<code>C:\Program Files\nodejs\node.exe</code>）+ <code>--experimental-strip-types</code>，实测可跑；npm 10.9.8 仅警告</span></td></tr>
+        <tr><td><span>依赖与构建</span></td><td><span>603 个包 / 27 秒装完；前端 <code>npm run build</code> 6.5 秒完成，产物在 <code>web/dist</code></span></td></tr>
+        <tr><td><span>作品目录</span></td><td><span><code>D:\OpenTVProjects</code>（已用 API 建过一个项目验证：<code>proj-…/project.json + canvases/ + assets/</code> 正常落盘，验证后已清理）</span></td></tr>
+        <tr><td><span>配置</span></td><td><span><code>.env.local</code>：遥测关闭、FFmpeg 指 <code>E:\ffmpeg\bin</code>、文本节点指本机路由 <code>127.0.0.1:8091/v1</code></span></td></tr>
+        <tr><td><span>启动方式</span></td><td><span>一键脚本 <code>启动短剧画布台.bat</code>（已内置 <code>OPENTV_PROJECTS_DIR</code> / <code>OPENTV_TELEMETRY=0</code> 等环境变量，因为这几项<b>不读 .env.local，只认进程环境变量</b>）</span></td></tr>
+        <tr><td><span>接入脚本管家</span></td><td><span>已登记为「<b>短剧画布台（41730 · 画布编排 / 分镜 / 成片）</b>」，分组「内容生产」，服务总数 32；已备份原 <code>services.json</code></span></td></tr>
+      </tbody>
+    </table>
+
+    <h3>复现步骤（实际执行的就是这套）</h3>
+<pre><span class="c"># 1) 装依赖（npm 10.9.8 即可，只会有 EBADENGINE 警告）</span>
+Set-Location D:\项目\openTV
+npm ci --include=optional --no-audit --no-fund
+
+<span class="c"># 2) 构建前端</span>
+npm run build
+
+<span class="c"># 3) 用系统 Node + 环境变量启动（这四项必须走环境变量）</span>
+$env:OPENTV_PROJECTS_DIR = <span class="s">"D:\OpenTVProjects"</span>
+$env:OPENTV_TELEMETRY   = <span class="s">"0"</span>
+$env:DO_NOT_TRACK       = <span class="s">"1"</span>
+$env:FFMPEG_PATH        = <span class="s">"E:\ffmpeg\bin\ffmpeg.exe"</span>
+$env:FFPROBE_PATH       = <span class="s">"E:\ffmpeg\bin\ffprobe.exe"</span>
+&amp; <span class="s">"C:\Program Files\nodejs\node.exe"</span> --experimental-strip-types server/index.ts
+
+<span class="c"># 4) 之后一律用一键脚本，或直接在脚本管家里点「短剧画布台」</span></pre>
+
+    <h3>本地出片已经接好了（2026-12-18 实测通过）</h3>
+    <p>不再是"待定"，现在 OpenTV 的 <code>video</code> 节点直连 <b>FreeVideo（8189）</b>，配置已写进 <code>~\.opentv\config.json</code>：<code>baseUrl=http://127.0.0.1:8189</code>、<code>notes=engine=freevideo</code>。</p>
+    <ul>
+      <li><b>实测成绩：</b>720p（1280×736，宽高自动补齐 32 倍数）、5 秒、两段加速，端到端 <b>230 秒</b>，产出 1.29 MB MP4。<code>D:\OpenTVProjects\_probe.mp4</code> 是这次跑出来的样片。</li>
+      <li><b>改了什么：</b>① <code>server/providers/local-video.ts</code> 里加了 FreeVideo 专属图——输入口用真实的 <code>text / seconds / first / last / references</code>，输出走 <code>SaveVideo</code>；② 多图参考用 <code>FreeVideoReference</code> 串成链；③ 宽高自动四舍五入到 32 的倍数（FreeVideo 硬性要求）；④ 引擎地址支持 <code>OPENTV_LOCAL_H3_URL</code> 环境变量，不再写死 8188。</li>
+      <li><b>怎么用：</b>先让 FreeVideo 在跑（脚本管家「FreeVideo」），再点「短剧画布台」，Studio 里选模型 <i>MiniMax H3 · Local Free</i> 即可。两者抢显存，别同时开 8188。</li>
+    </ul>
+
+    <h3>出图：FreeVideo 自己就有出图接口（2026-12-18 实测 20 秒）</h3>
+    <p><b>先纠正我上一版的说法。</b>FreeVideo 不是"不能出图"，准确说是<b>没有 ComfyUI 节点</b>——你截图里点的那个「生成」按钮，背后是它自己的网页接口 <code>POST /freevideo/image-gen/generate</code>，内部跑 Qwen-Image 2.1 turbo / MiniMax H3 Image。这条路你本来就在用，只是之前没接入 OpenTV。</p>
+    <p>现在 <code>image</code> 节点<b>直接调 FreeVideo 的出图接口</b>，一套内核既出片又出图，不用再拉起第二套。</p>
+    <ul>
+      <li><b>实测成绩：</b>768×1344 竖图、<b>带参考图</b>（同一个人物，脸没跑）、<b>20.2 秒</b>（冷启第一张 36 秒）；峰值显存 8.7 GB / 预算 11.6 GB。样片：<a href="file:///D:/OpenTVProjects/_probe_img_fv_0.jpg">D:\OpenTVProjects\_probe_img_fv_0.jpg</a>（点开看原图）。</li>
+      <li><b>本机三个出图模型：</b>Qwen-Image 2.1 turbo（17.3 GB，已就绪，最多 4 张参考图，默认选它）· MiniMax H3 Image（和视频共用 15.7 GB 权重，已就绪，最多 16 张参考图）· MOSS-Image（27.2 GB，未下载）。</li>
+      <li><b>改了什么：</b><code>server/providers/local-video.ts</code> 新增 FreeVideo 出图分支：取页面令牌 <code>X-FreeVideo-Image</code> → 提交 → 每 2.5 秒查 <code>status</code> → 结束用 <code>/view</code> 拉回原图。参考图先走 <code>/upload/image</code> 落进 input 根，再按名字带进请求。</li>
+      <li><b>踩的坑：</b>参考图如果走 <code>/freevideo/media/upload</code>，它返回的是 <code>freevideo/&lt;hash&gt;/media.jpg</code>，而出图接口的白名单只认 input 根目录和它自己的页面文件夹 → 报 <code>invalid_media</code>。换成 ComfyUI 原生上传就通了。</li>
+      <li><b>回退链：</b>FreeVideo 没开 → 自动退回画布台的 Qwen-Image GGUF（1024p 约 50 秒，同样是 8B 文本编码器、参考图走自动扩容口）；两套都没有才报错。</li>
+    </ul>
+    <p style="font-size:13px;color:#9aa7bd">一句话记法：<b>出片、出图都走 FreeVideo</b>；画布台那套只在 FreeVideo 没开时兜底。</p>
+
+
+    <div class="note w">
+      <b>两件事必须说清楚（第一版这里我判断错了，已修正）：</b><br>
+      ① <b>速度别按"全量 fp16"估，也别拿 8188 去估。</b>你实测 10 秒 7–8 分钟是 <b>FreeVideo 的 int8/nvfp4 + 两段加速</b>的成绩；8188 那套是 GGUF Q2_K（每步现场反量化）+ 导演台二采（10 步采样后再叠一道 Refine 放大精修），同样 10 秒要按小时算。两套不能混为一谈。<br>
+      ② <b>OpenTV 内置的图原本和 FreeVideo 对不上口。</b>它按 <code>MiniMaxH3Loader / model / num_frames / fps</code> 拼图，FreeVideo 真实节点是 <code>FreeVideoGenerate</code> 配 <code>text / seconds</code>，直接连会被 <code>/prompt</code> 拒（我这边第一次就是 400 报"宽高必须是 32 倍数"，第二次已通过）。这段适配已经改在代码里，不用你再导 API 工作流。
+    </div>
+    <h3>12 GB 显存怎么排班：「边出片边聊天」到底靠什么成立</h3>
+    <p>先把这句话拆开。显卡只有一张，<b>它同一时刻只能干一件重活</b>。所以"边出片边聊天"从来不是"显卡同时干两件事"，而是<b>把聊天的算力搬到云端，让显卡只管出片</b>——你这边照样问、照样答，因为回答你的是网上的模型，不是你的卡。</p>
+    <table>
+      <thead><tr><th style="width:150px">方案</th><th style="width:130px">显存占用</th><th>能不能边出片边聊</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span>聊天走云端网关<br><i>（现在配好的）</i></span></td>
+          <td><span>0 GB</span></td>
+          <td><span><b>能，随便聊。</b>FCC 云端网关（8082，底层是 Gemini 免费额度，832 个模型可选，实测 9 ms 握手）只转发请求，不在你卡上算。出片占 7–9 GB 也照聊不误。</span></td>
+        </tr>
+        <tr>
+          <td><span>聊天走本地大模型</span></td>
+          <td><span>≈ 11 GB 起</span></td>
+          <td><span><b>不能。</b>Qwen3.6-35B 这种一开就把整张卡吃掉，FreeVideo 连权重都塞不进去，只能二选一。这就是你现在撞的墙。</span></td>
+        </tr>
+        <tr>
+          <td><span>本地小模型（1.5B–4B，Q4）</span></td>
+          <td><span>1–2.5 GB</span></td>
+          <td><span><b>勉强能，但别指望好用。</b>12 GB 减去 FreeVideo 的 7–9 GB，只剩 3–5 GB，塞得进去但顶到上限，出片会掉速、聊天质量也一般。属于"想全离线"的妥协档。</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note w">
+      <b>所以"不开本地大模型、也不走 FCC，还能不能边出片边聊天"——不能。</b>这两条都不走，<code>AI 对话</code>节点就没有后端了，它只是个空输入框。想边出片边聊，必须有一端的算力在别处：要么云端网关（不吃显存，推荐），要么另找一台机器跑模型。<br>
+      顺带一句：FCC 是跑在你本机上的程序，但它<b>算的是云端的活</b>，所以"本地进程"不等于"本地吃显存"，这两件事别混。
+    </div>
+
+    <h3>「半开源」到底开源到哪：逐项实测（2026-12-18）</h3>
+    <p>你的直觉是对的，这项目是典型的<b>开源核心 + 官方云服务</b>。仓库本体 <code>LICENSE</code> 第一行就是 Apache License 2.0（可改、可商用、可自建），但它拉了三个 <code>@powerformer/*</code> 私有依赖，实测许可如下：</p>
+    <table>
+      <thead><tr><th style="width:210px">组件</th><th style="width:110px">许可</th><th>它管什么</th></tr></thead>
+      <tbody>
+        <tr><td><span><code>@powerformer/lens</code></span></td><td><span class="tag g">MIT</span></td><td><span>埋点与统计（tracert）运行时，开源</span></td></tr>
+        <tr><td><span><code>@powerformer/prism-client</code></span></td><td><span class="tag r">UNLICENSED</span></td><td><span><b>素材广场的客户端</b>：模板目录、模板包下载、封面 CDN 都靠它</span></td></tr>
+        <tr><td><span><code>@powerformer/vela-cli</code></span></td><td><span class="tag r">UNLICENSED</span></td><td><span><b>官方账号登录</b>：原生可执行文件，OAuth 那套</span></td></tr>
+      </tbody>
+    </table>
+    <p><b>登录不是门禁，这点要放心。</b>实测 <code>/api/account/status</code> 返回 <code>mode=byok、signedIn=false</code>（一次都没登录），而上面那条出片出图链路全程跑通。登录只在你<b>想用官方账号额度</b>时才需要——<code>/api/providers</code> 里那条 <code>opendesign-account</code>，说明写着"用 vela-cli 的 OAuth 会话"。你用自己的机器、自己的卡、自己的云端网关，它就是个可有可无的入口。</p>
+    <p><b>素材广场是真·在线。</b>实测 <code>/api/templates</code> 返回 <b>139 套</b>，全部 <code>source=prism</code>：短剧 52、漫剧 43、MV 23、广告 11、自定义 4、游戏广告 3；封面图和预览视频都是 <code>r.open-design.ai</code> 的链接（实测能下，200）。本机只缓存了 <b>3 个文件 / 11.5 MB</b>——点过哪套才下哪套，不是一次全拉。</p>
+    <p>我另起一个实例把在线目录关掉（<code>OPENTV_PRISM_ENV=off</code>）实测，模板只剩 <b>4 套内置</b>：H3 vs HappyWan 双模型对比、16:9 国风赛博漫剧、数字人口型同步、9:16 都市悬疑短剧。也就是说<b>断网或官方 CDN 挂了，广场就没了，只剩这 4 套</b>。</p>
+    <div class="note w">
+      <b>三句话结论：</b>① 代码是你的，能改能商用，但它<b>不承诺</b>模板素材的版权；② 登录/账号是可选支线，不登录照常出片出图；③ 素材广场是官方托管的闭源服务——能用，但别把它当固定资产，看中的模板最好点开一次让它落到本地缓存（<code>~\.opentv\cache\template-bundles</code>）。<br>
+      顺手确认了一句：遥测界面开关原本是"开"，已经改成关了（<code>telemetryEnabled=false、diagnosticsEnabled=false</code>），加上启动脚本里的 <code>OPENTV_TELEMETRY=0</code> 和 <code>DO_NOT_TRACK=1</code>，现在是两道闸都合上。
+    </div>
+
+    <h3>怎么停掉在跑的任务（2026-12-18 实测：5 秒真停）</h3>
+    <p>三个入口，从近到远：</p>
+    <ul>
+      <li><b>① 画布右上「任务队列 N」</b>：点开找到那条任务，行尾有「取消任务」。这是主入口，排队中和正在跑的都列在这里。</li>
+      <li><b>② AI 导演正在想/正在写时</b>：右侧面板底部有「停止 Agent 任务」，只停这一段思考，不动已经出的图。</li>
+      <li><b>③ 按钮按不动时</b>：跟我说一声，我从命令行取消（<code>POST /api/jobs/&lt;任务号&gt;/cancel</code>，要带项目号）。</li>
+    </ul>
+    <p><b>顺手修了一个坑：</b>之前点「取消」只停 OpenTV 这边的等待，<b>FreeVideo 那头照样把这张图/这段片跑完</b>——UI 显示已取消，风扇还在转、显存还占着。现在取消会同时通知引擎：出图发 <code>/freevideo/image-gen/cancel</code>，出片从 ComfyUI 队列删掉并发 <code>/interrupt</code>。</p>
+    <p><b>实测数据：</b>第 3 秒发取消 → 立即返回"已取消"（不再假装失败）→ 引擎状态转 <code>cancelling</code> → <b>5 秒内 busy=false</b>，显卡交还。以前那种"取消了但还在跑 4 分钟"不会再出现。</p>
+
+    <h3>模板怎么用（2026-12-18 实测：3 秒建好项目）</h3>
+    <ol>
+      <li>左侧点「创作」，进精选模板（共 139 套，顶部能切 短剧 / 漫剧 / 萌萌IP / 游戏买量 / 广告带货 / 科幻MV / 工作流）。</li>
+      <li>鼠标移到卡片上，点<b>「使用模板」</b>（在社区页里这个词叫「做同款」）。</li>
+      <li>它会后台下模板包 → 自动新建一个项目 → 直接打开画布。第一次用某套模板要下几十 KB～几 MB，之后就命中本地缓存。</li>
+      <li>打开后<b>这不是成品，是搭好的半成品</b>：节点里参数都填好了，图和片需要你自己点运行。跑之前扫一眼每个节点绑的模型——模板作者可能用的是云模型，改成你本地的就行。</li>
+    </ol>
+    <p><b>实测记录：</b>拿《别姬》试的，3 秒建完项目，画布里 <b>33 个节点</b>（出图 26、出片 5、文本 1、剪辑 1）+ 6 条连线，结构完整，能直接跑。不想从模板起手的话，首页那一句描述也能让 AI 导演帮你从零搭。</p>
+    <div class="note">
+      <b>关于"官方教程"：目前没有。</b>左侧那个「学院」是<b>占位页</b>（代码里就写着"创作课程即将上线"），仓库 <code>docs/</code> 里全是给开发者看的（<code>TRACKING.md</code> 有 92 KB 埋点文档、<code>PRODUCT_SPEC.md</code> 是产品规格），没有面向用户的图文教程。你现在手上最好用的资料就是这一页，加上 <a href="file:///D:/项目/openTV/README.zh-CN.md" target="_blank">README.zh-CN.md</a>。需要我把常用操作（建项目 → 垫参考图 → 出图 → 出片 → 剪辑导出）整理成一步一步的清单，说一声。
+    </div>
+
+    <h3>视频节点报「无法连接本地模型服务」：真因不在连接，已修好（2026-12-18 实测出片）</h3>
+    <p><b>那条红字是假线索。</b><code>web/src/lib/errorDisplay.ts</code> 把 <code>comfyui / local server / system_stats / ECONNREFUSED</code> 之类关键词一律翻译成同一句「无法连接本地模型服务」。实际服务是通的：provider 自测返 <code>Connected to local FreeVideo (v0.34.0 · cuda:0 RTX 4070)</code>，14 毫秒；<code>/object_info</code> 也是 200。真正的报错藏在任务详情里。</p>
+    <p><b>真因：我们把参考图接到了生成节点的图片口上。</b>FreeVideo 生成节点源码第 352 行有一句 <code>plain = not any((first, last, references, loras, ...))</code>，用布尔判断"这些输入有没有接"。图片接进去是<b>多维张量（tensor）</b>，Python 对它取布尔直接抛 <code>RuntimeError: Boolean value of Tensor with more than one value is ambiguous</code>。任务日志里能看到 <code>node_type: FreeVideoGenerate</code>、<code>first: tensor([...])</code>、<code>references: [{'kind':'image','value': tensor(...)}]</code>。</p>
+    <p><b>它自己的正确接法</b>（FreeVideo 页面里就是这么连的）：图片<b>不直连生成节点</b>，而是先进 <b>FreeVideo · Media</b> 节点（内部只读张量的 shape，不取布尔），再把它的 <code>media</code> 输出接到生成节点。页面那个 All-in-One 工作流其实只有「Media + Generate」两个节点。</p>
+    <table>
+      <thead><tr><th style="width:150px">改动</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><span>图片改走 Media</span></td><td><span><code>buildComfyVideoWorkflow</code> 的 FreeVideo 分支现在生成 <code>LoadImage → FreeVideoMedia → media</code>：首帧接 <code>first</code>、尾帧接 <code>last</code>、额外参考图接 <code>reference / reference_2…8</code>（最多 8 张）。生成节点只收 <code>text / width / height / seconds / seed / media</code>，不再碰 <code>first</code>/<code>references</code> 直连。</span></td></tr>
+        <tr><td><span>参考图去重</span></td><td><span>执行器会把首帧<b>又列一遍</b>进参考图清单，旧逻辑同一张图被送两次。现在按源路径去重，一张走"首帧"就不再重复当"参考"（否则参考计数虚高、模型容易被同一张图带偏）。</span></td></tr>
+      </tbody>
+    </table>
+    <p><b>实测数据（两次都成功）：</b></p>
+    <ul>
+      <li>最小验证 256×448 / 1.625 秒：<b>105 秒</b>出片，显存峰值 <b>8.76 GB</b>。</li>
+      <li>你那个真实节点 9:16 / 736×1280 / 10 秒 / 带参考图：<b>430 秒（7 分 10 秒）</b>，输出 24 fps、243 帧、10.125 秒（FreeVideo 的帧数对齐规则，比 10 秒略长一点是正常的）。</li>
+    </ul>
+    <p>产物：<a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/videos/node-video-mxt47gns-tiv4-1-55ecc9.mp4" target="_blank">node-video-mxt47gns-tiv4-1-55ecc9.mp4</a>（2.9 MB，本地磁盘）· <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/videos/node-video-mxt47gns-tiv4-2-2b77b7.mp4" target="_blank">第二份</a></p>
+    <h3>FreeVideo 在 12-19 夜里自己升级了：只认 3 个节点，适配已跟着改（2026-12-20 实测出片）</h3>
+    <p><b>现象：</b>同一个节点昨天还能出片，今天点运行又弹「无法连接本地模型服务」和「网络连接异常」。但节点里的片子还在——那是 12-18 跑成功的那条，提示来自<b>新的一次运行失败</b>。</p>
+    <p><b>真相是引擎换代。</b>它的引擎目录从 <code>2026.12.16.134643-b4287ece1ae71586</code> 换成了 <code>2026.12.19.222437-77652fb8d3696914</code>；8189 上跑的不再是完整 ComfyUI，而是它自带执行器的 <code>page_service</code>（<code>/object_info</code> 现在直接 404）。新版源码 <code>engine_prompt.py</code> 第 39 行把可执行节点写成了白名单：</p>
+    <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#ffd9a0">NODES = ('FreeVideoGenerate', 'FreeVideoMedia', 'FreeVideoLoRAStack')</p>
+    <p>白名单外的节点<b>按名字硬拒</b>，不跳过、也不管有没有连线，于是我们图里的 <code>LoadImage</code> 和 <code>SaveVideo</code> 直接让整个请求 400：<code>node_not_supported: FreeVideo does not have LoadImage</code>。前端把这种 400 统一翻译成那两句红字，所以看上去像网络问题。</p>
+    <table>
+      <thead><tr><th style="width:150px">环节</th><th>旧（12-18 及以前）</th><th>新（12-19 起）</th></tr></thead>
+      <tbody>
+        <tr><td><span>图片怎么进</span></td><td><span><code>LoadImage</code> 画进图里，接 Media 的图像插槽</span></td><td><span>先上传到 input 目录，再把相对文件名写进 Media 的 <code>assets</code> 清单（<code>role</code> 取 first / last / reference）</span></td></tr>
+        <tr><td><span>片子怎么出</span></td><td><span>图尾挂 <code>SaveVideo</code> 落盘</span></td><td><span>它自己保存，从 <code>/history</code> 里该节点的 <code>outputs.images[0]</code> 取文件名，再用 <code>/view</code> 下载</span></td></tr>
+      </tbody>
+    </table>
+    <p><b>适配已改：</b>现在会先探 <code>/object_info</code>——探到有 <code>LoadImage</code> 就仍走旧的图像插槽结构（兼容老版 ComfyUI）；探不到（404）且 provider 标注 <code>engine=freevideo</code>，就走新的"三节点 + assets 文件清单"结构，不再生成 <code>LoadImage</code> / <code>SaveVideo</code>。</p>
+    <p><b>实测（新版）：</b>最小验证 256×448 / 1.6 秒 = <b>83 秒</b>（显存峰值 9.2 GB）；你那个真实节点 9:16 / 736×1280 / 10 秒 / 带参考图 = <b>394 秒（6 分 33 秒）</b>，输出 24 fps / 243 帧 / 10.125 秒 / 2.82 MB。产物：<a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/videos/node-video-mxt47gns-tiv4-1-7bd684.mp4" target="_blank">node-video-mxt47gns-tiv4-1-7bd684.mp4</a></p>
+    <div class="note">
+      <b>要留意：</b>FreeVideo 升级不打招呼，12-19 这次是自动换的。它每次大版本都可能再动节点白名单或输入定义，出问题的排查顺序固定是：① 看任务详情里的 <code>exception_message</code> 或 <code>/prompt</code> 返回的 <code>node_errors</code> 原文；② 看 <code>E:\FreeVideo\...\launcher\source\</code> 下最新那个目录里的 <code>engine_prompt.py</code> 白名单；③ 对照它自己页面跑出来的工作流结构。想锁死版本、不让它自动升级，说一声我去它的启动器里找开关。另外，参考图目前走的是"首帧驱动（I2VA）"，这是 H3 最稳的用法；它的"多参考图（Ref2VA）"自己标注为实验性、提示 VDN 没为参考图专门训练，多图效果别期待太高。
+    </div>
+
+    <h3>怎么跟上它一天升两次：不追版本号，追契约（自检已内置）</h3>
+    <p><b>它的更新频率是实打实的：</b><code>launcher\source\</code> 下现有三个版本目录——<code>2026.12.16.134643</code>、<code>2026.12.19.70121</code>、<code>2026.12.19.222437</code>，<b>光 12-19 一天就升了两次</b>。而且自动更新默认是开的（<code>launcher_settings.py</code> 里判断写的是 <code>saved.get('auto_update') is not False</code>，即没关过就是开）。</p>
+    <p><b>为什么"跟版本号"没用：</b>它每次换版真正会变的不是版本号，是这几样——节点白名单、节点输入名、以及代码文件本身的布局（12-19 这次就把节点定义从 <code>comfy_nodes.py</code> 搬走了，那个文件在新版里已经不存在）。所以任何硬编码迟早过时，只能"每次运行前问它此刻认什么"。</p>
+    <table>
+      <thead><tr><th style="width:120px">层次</th><th style="width:150px">做法</th><th>它管什么 / 失效时表现</th></tr></thead>
+      <tbody>
+        <tr><td><span>运行时自适应</span></td><td><span>探 <code>/object_info</code> 再决定结构；provider 标了 <code>engine=freevideo</code> 就走三节点 + assets</span></td><td><span>白名单在"完整 ComfyUI ↔ 三节点服务"之间来回切都能跑；<b>已内建</b>，不需要你操作</span></td></tr>
+        <tr><td><span>契约自检</span></td><td><span><code>D:\脚本管家\tools\freevideo-compat.mjs</code>，启动脚本里自动跑一次</span></td><td><span>只读源码、不占显存：比对<code>NODES</code>白名单、<code>WIDGETS</code>/<code>MEDIA_WIDGETS</code>输入名、<code>media</code>连线与 <code>assets</code> JSON 写法。一致就静默通过，不一致就打印差异并写 <code>freevideo-compat.last.json</code></span></td></tr>
+        <tr><td><span>锁版本（兜底）</span></td><td><span>关掉它的 <code>auto_update</code>，固定在某个 <code>source</code> 目录</span></td><td><span>彻底不被打断，代价是收不到新模型与新功能；适合要连续出片赶工期的时候</span></td></tr>
+      </tbody>
+    </table>
+    <p><b>自检读的是哪儿（这是"能跟上"的关键）：</b></p>
+    <ul>
+      <li><code>launcher\installation.json</code> → 当前生效的 <code>source</code> 目录（版本锚点，比文件时间靠谱）</li>
+      <li><code>&lt;source&gt;\freevideo_engine\engine_prompt.py</code> → <code>NODES</code> 节点白名单</li>
+      <li><code>...\agent\spec_comfy.py</code> → <code>WIDGETS</code>（生成输入名）与 <code>MEDIA_WIDGETS</code>（Media 输入名）</li>
+      <li><code>...\agent\spec.py</code> → 它自己造图时怎么写 <code>inputs['media']</code> 和 <code>assets: json.dumps(...)</code>，这是"图片怎么进"最硬的证据</li>
+    </ul>
+    <p><b>当前自检结果（2026-12-20）：</b>版本 <code>2026.12.19.222437-77652fb8d3696914</code>，白名单 <code>FreeVideoGenerate · FreeVideoMedia · FreeVideoLoRAStack</code>，Media 输入 <code>assets · audio_use</code>，服务在线 25 ms。<b>✓ 契约一致，视频节点可直接跑。</b>手动复查就一句：<code>node "D:\脚本管家\tools\freevideo-compat.mjs"</code>（加 <code>--json</code> 出机器可读报告，<code>--quiet</code> 只在异常时说话）。</p>
+
+    <h3>失败自愈：被拒一次就自己换结构重试（已实现，2026-12-20 实测通过）</h3>
+    <p><b>为什么还要这一层：</b>自检只能"告诉我它变了"，改适配器仍需我动手；而你半夜出片时没人改代码。所以把最后一步做成<b>运行时自愈</b>——请求被引擎按名字拒绝时，就地按它此刻的态度把图重写一遍再提交，不需要重启、不需要改源码。</p>
+    <p><b>它具体怎么自愈（四步）：</b></p>
+    <ul>
+      <li><b>只认一种拒绝：</b>读 400 响应体里的 <code>node_errors</code>，只有当错误类型是 <code>node_not_supported</code> 才收集被点名的 <code>class_type</code>；别的 400（参数错、显存爆、模型缺失）原样抛给你，不瞎试。</li>
+      <li><b>只拆布局节点：</b>对 <code>LoadImage</code> / <code>SaveVideo</code> / <code>FreeVideoReference</code> / <code>FreeVideoMedia</code> 这类"把图搬进去、把片搬出来"的节点动手；<b>如果连生成节点本身都被拒，就放弃重试</b>，因为那不是布局问题。</li>
+      <li><b>按连线反推图片角色：</b>把 <code>LoadImage</code> 的文件收集成清单，依据原图里 <code>first</code> / <code>last</code> / Media 插槽 / <code>reference_N</code> 的连线方向判定每张图是首帧、尾帧还是参考图，其余按参考图处理，写成 <code>assets</code> JSON。</li>
+      <li><b>只重试一次：</b>新图用一个没被占用的数字 id 建 <code>FreeVideoMedia</code>，生成节点保留原有标量输入（尺寸、秒数、seed、提示词），重提一次；任务进度里会明确写 <code>Local engine refused …; retrying with its current node layout...</code>，你能看出它自我修正过。</li>
+    </ul>
+    <p><b>当时的实测证据（不是推演）：</b>故意提交旧结构 → 引擎 400「The request holds nodes FreeVideo does not have」→ 解析出 <code>LoadImage, SaveVideo</code> → 自动重写为三节点（<code>FreeVideoGenerate</code> + <code>FreeVideoMedia</code>，<code>assets=[{"file":"ref_image.png","role":"first"}]</code>）→ 重提 <b>HTTP 200</b>（prompt_id <code>5964f9ea20994563b34a48036b4dd85e</code>）→ <b>67.6 秒</b> <code>status_str: success</code> → 落盘 <code>video.mp4</code>。整链无人干预。</p>
+    <table>
+      <thead><tr><th style="width:170px">场景</th><th>现在的行为</th></tr></thead>
+      <tbody>
+        <tr><td><span>它又删掉了 LoadImage / SaveVideo</span></td><td><span><b>自动重写重试</b>，一次成功；你只会看到进度条上多一句提示</span></td></tr>
+        <tr><td><span>它改了 Media 的输入名（如 <code>assets</code> 改名）</span></td><td><span>自愈救不了——这类是契约变更，靠启动时的自检报警 + 我改适配器</span></td></tr>
+        <tr><td><span>它换了出片接口或鉴权头</span></td><td><span>同样归自检管，自愈只处理"节点白名单"这一种</span></td></tr>
+        <tr><td><span>显存不够 / 模型没加载</span></td><td><span>原样报错，不做任何伪装性重试，避免让你误判成"引擎又变了"</span></td></tr>
+      </tbody>
+    </table>
+    <div class="note">
+      <b>代码位置与边界：</b>实现在 <code>server\providers\local-video.ts</code>——<code>parseUnsupportedNodes()</code> 负责解析拒绝、<code>rewriteForLeanFreeVideo()</code> 负责重写图，<code>runComfyPromptAndDownload()</code> 作为包装器调用一次性的 <code>runComfyPromptOnce()</code>，400 且可重写时仅重试一次。也就是说：<b>布局变了它自己扛，契约变了靠自检，行为变了（接口/鉴权）靠人。</b>三层分工，不重叠也不留空档。
+    </div>
+
+    <h3>为什么"改了提示词画面还是一个样"：不是没生效，是改的位置不对（2026-12-20 实测）</h3>
+    <p><b>先给结论：提示词完全生效，而且能压过首帧图。</b>我拿你节点上那张首帧图（室内走廊、粉色套装、长发），只换提示词为"雨夜霓虹街头、黑色风衣短发女子停下回眸、雨水顺发梢滴落、湿沥青反射粉紫灯光"，480×864 / 5 秒，<b>156 秒出片</b>——人物、服装、发长、场景、光线全部换掉，只剩"同一个人"的一致性。对照图第 1 张是原首帧图，后 3 张是同一条片子的 0.4 / 2.4 / 4.4 秒。</p>
+    <p>对照图：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/同首帧图换提示词对比.png" target="_blank">同首帧图换提示词对比.png</a>（本地磁盘）· 成片：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/对照-雨夜风衣回眸.mp4" target="_blank">对照-雨夜风衣回眸.mp4</a></p>
+    <p><b>那你四次为什么看着一样？</b>把 12-20 那 4 条成片（11:14 / 11:29 / 11:51 / 12:02）各抽 2 秒和 8 秒拼在一起就很清楚：<b>开头四张差别很大（服装、背景、机位都不同），到 8 秒全部收敛成同一个"背面走秀、T 台、观众席"</b>。对比图（上排 2 秒、下排 8 秒）：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/四条成片对比-2秒与8秒.png" target="_blank">四条成片对比-2秒与8秒.png</a>。原因就三条，叠在一起：</p>
+    <table>
+      <thead><tr><th style="width:190px">原因</th><th>机制</th></tr></thead>
+      <tbody>
+        <tr><td><span>① 你改的是运镜措辞，不是画面内容</span></td><td><span>四次改动分别是"紧贴角色后方或侧方"→"前方或侧方"→"紧贴角色前方"→"不拍角色背景"。<b>主体（走秀女子）、场景（T 台）、服装、动作、光线一个字没动</b>，所以画面主体当然不变。</span></td></tr>
+        <tr><td><span>② 节点上同时挂了两个<b>互斥</b>运镜预设</span></td><td><span><code>cameraIds</code> 里有两个：<code>cam-orbit-hero</code>（90° 环绕）与 <code>cam-handheld-chase</code>（手持跟随）。它们的固定英文是"cinematic 90-degree orbital camera arc…"和"immersive handheld tracking shot following closely behind/beside…"，<b>每一轮都会被原样追加进提示词</b>。两个指令抢同一个机位，模型只能折中——于是每次都折中成同一个"绕到背后跟着走"。</span></td></tr>
+        <tr><td><span>③ "走秀"这个主体描述自带强场景</span></td><td><span>"人物在走秀"直接绑定 T 台、观众、台步方向；再叠加②的跟拍，结尾必然走到背面走台。10 秒的长度足够把它走完，所以你看结尾永远是那个画面。</span></td></tr>
+      </tbody>
+    </table>
+    <p><b>要让画面真的变，改这五项，不要改镜头副词：</b>主体（谁）/ 动作（在做什么）/ 场景（在哪）/ 服装与造型 / 光线与色调。运镜<b>只留一个</b>，并且把节点上那两个冲突 chip 去掉一个。示范（可直接替换进提示词框）：</p>
+    <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#ffd9a0">雨夜霓虹街头，穿黑色长风衣的短发女子忽然停下脚步，回头直视镜头，雨水顺着发梢滴落，湿漉漉的柏油路面反射粉紫色灯光，浅景深，电影级体积光，写实皮肤质感</p>
+    <p>同一组参数下这条能出完全不同的画面（就是上面那条对照片）；想继续在"走秀"这个题材里变化，就把 T 台换成"废弃厂房的水泥地"、"凌晨的地下车库"，把观众换成"空无一人"，把台步换成"停住、转身、抬手拨发"，画面立刻分叉。</p>
+    <div class="note">
+      <b>还有一层容易误判：</b>改提示词<b>不会</b>改动已经生成的那条片子，它只是把节点标记为"内容已过期"；要看到新画面必须再点一次生成（每次生成会追加一条 take，旧的仍在历史里，节点当前指向的是最新的第 6 条）。如果你没点生成就去看，看到的永远是旧片——这跟"改不动"是两件事，别混在一起判断。
+    </div>
+
+    <h3>实测：按这个思路跑了一版（废弃厂房 · 停住回眸，2026-12-20 12:32 出片）</h3>
+    <p><b>改了两处，只改这两处：</b>① 把节点上的两个运镜 chip 一起摘掉（<code>cameraIds</code> 从 <code>[cam-orbit-hero, cam-handheld-chase]</code> 清空）——因为"手持跟拍"和"停住转身面对镜头"本身互相打架，只留一个也还是别扭，索性让提示词自己控制机位；② 提示词换成下面这条。</p>
+    <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#ffd9a0">潮湿空旷的废弃厂房，水泥地上散落着积水与生锈铁屑，穿米白色长风衣的女子走到厂房中央停住，缓缓转身直视镜头，抬手拂开脸侧发丝，天窗漏下的冷白光束切开空气里的浮尘，四野空荡只有她一人，浅景深，电影级体积光，写实皮肤质感</p>
+    <p><b>结果：</b>10.13 秒 / 736×1280 / 24 fps / 1.95 MB，<b>398 秒（6 分 38 秒）出片</b>。画面从"T 台背面走秀"变成"废弃厂房里走到中央、侧身、转身、抬手拨发面对镜头"，天窗光束、积水反光、瓦砾地面全按描述出现。改前（左一，旧的第 6 条）与改后（0.5 / 3.5 / 6.5 / 9.5 秒）：</p>
+    <p>对比图：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/改前改后对比.png" target="_blank">改前改后对比.png</a> · 关键帧：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/新版-废弃厂房-关键帧.png" target="_blank">新版-废弃厂房-关键帧.png</a> · 成片：<a href="file:///D:/OpenTVProjects/_%E5%AF%B9%E6%AF%94/新版-废弃厂房-停住回眸.mp4" target="_blank">新版-废弃厂房-停住回眸.mp4</a></p>
+    <div class="note">
+      <b>现在的节点状态：</b>提示词框里已经是这条新词，运镜 chip 已空，历史里共 7 条 take、当前指向第 7 条（<code>activeTakeIndex=6</code>）。想接着往下试，直接在这个基础上改主体/场景/动作就行，改完点生成会是第 8 条，旧的都还在历史里可以对比回看。这次也顺便验证了：<b>去掉互斥 chip 之后，同一张首帧图能出完全不同的机位</b>。
+    </div>
+
+    <h3>启动脚本这一轮也修了两处（值得知道，避免下次误改）</h3>
+    <ul>
+      <li><b>探活放在最前面，且不动代码页：</b>先静默问一句"画布台是不是已经在跑"，是就直接开页面退出。<b>不能在这之前切 UTF-8 代码页</b>——cmd 会把中文安装路径 <code>D:\项目\openTV\…</code> 传成乱码，探活失败后就会去起第二个实例（端口被占，白等一遍）。</li>
+      <li><b>只有自检那一行临时切 UTF-8，跑完立刻还原：</b>自检摘要里有中文，控制台是 GBK 会花屏；所以取当前代码页 → 切 65001 → 跑脚本 → 切回去。扫描/还原都只影响这一行。</li>
+      <li><b>脚本文件本身用 ANSI(936) 存：</b>因为里面写了中文路径。以后谁把它另存成 UTF-8，cmd 读中文路径又会乱——这条记在这里，改脚本的人先看一眼。</li>
+    </ul>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 八、风险 ===== -->
+<section id="risk">
+  <div class="wrap">
+    <h2><span class="n">08</span>风险清单（按优先级）</h2>
+    <table>
+      <thead><tr><th style="width:70px">级别</th><th style="width:170px">风险</th><th>事实与应对</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag y">高</span></td><td><span>遥测默认开启</span></td><td><span><code>shared/tracking-config.json</code> 里 <code>spmA=9</code>，默认上报到 <code>tracert-analytics.com</code>。官方承诺不含 prompt、剧本、路径、Key，且支持 DNT/GPC 与 <code>OPENTV_TELEMETRY=0</code>。<b>用之前先关。</b></span></td></tr>
+        <tr><td><span class="tag y">高</span></td><td><span>0.1.x 的破坏性变更</span></td><td><span>已经历一次改名（OpenDesign TV ↔ OpenTV），协议 <code>opendesign-tv://</code>、导出 <code>.opendesign-tv.zip</code> 为了兼容而保留；只支持 Schema v1 项目。<b>别把它当生产基础设施，先当"高级编辑器"用。</b></span></td></tr>
+        <tr><td><span class="tag y">高</span></td><td><span>模板/素材版权</span></td><td><span>210+ 模板来自社区创作者，仓库有 <code>TEMPLATE_CREDITS.md</code> 做署名与移除通道，但<b>商用前必须逐个确认授权</b>；短剧平台（红果/ReelShort/DramaBox）对 AI 内容另有审核与版权申报要求。</span></td></tr>
+        <tr><td><span class="tag p">中</span></td><td><span>隐性云依赖</span></td><td><span>模板库默认从 <code>r.open-design.ai</code>（Prism CDN）拉取；离线只有内置 4 套模板。可切 <code>OPENTV_PRISM_ENV=off</code>。</span></td></tr>
+        <tr><td><span class="tag p">中</span></td><td><span>专有组件</span></td><td><span><code>@powerformer/vela-cli</code> 是 UNLICENSED 的原生可执行文件，仅用于 OpenDesign 云登录；<b>纯 BYOK 不需要它</b>，但桌面安装包里有。</span></td></tr>
+        <tr><td><span class="tag p">中</span></td><td><span>第三方进程依赖</span></td><td><span>3D 分镜靠外部 <code>sculta</code> / <code>npx -y -p sculta-3d</code>；本地语音代理（OpenSkydive）内置 VLM 走 MLX，<b>主要面向 macOS</b>，Windows 上要靠 Ollama/云端兜底。</span></td></tr>
+        <tr><td><span class="tag g">低</span></td><td><span>社区规模</span></td><td><span>Star ≈ 1.1k，Issue 处理靠团队。好处是代码有 253 个测试兜底，读得懂；坏处是踩坑基本自救。</span></td></tr>
+      </tbody>
+    </table>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 九、怎么用 ===== -->
+<section id="howto">
+  <div class="wrap">
+    <h2><span class="n">09</span>接到你现有体系：三条路，选一条</h2>
+    <p class="lead">你有 <code>E:\AIGC studio</code>（ComfyUI 工作流）、内容生产平台、脚本管家（8960）。OpenTV 别去替代它们——它擅长的是<b>编排与状态管理</b>，不擅长画质精调。</p>
+
+    <div class="grid g3">
+      <div class="card hl"><div class="t">路径 A · 当执行器（最推荐）</div><p style="margin:6px 0 0;color:#dfe6f1;font-size:13.6px">只启 Studio + MCP，不碰桌面版。<br>让 Agent 通过 <code>opentv_*</code> 工具在你现有项目目录里建画布、拉 ComfyUI 出片、FFmpeg 拼片。<br><b>等于给你的工作流加了一层"可回滚的编排层"。</b></p></div>
+      <div class="card"><div class="t">路径 B · 当独立短剧台</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">小说/梗概 → <code>director</code> 拆镜 → 12 镜批量出片 → 故事板审片 → 导出 9:16 带字幕成片。<br>适合批量跑小说推文、书单号，用便宜模型压成本。</p></div>
+      <div class="card"><div class="t">路径 C · 只抄架构</div><p style="margin:6px 0 0;color:var(--dim);font-size:13.6px">不装。直接读三处代码：<code>server/workflows/</code>（DAG 执行器）、<code>local-video.ts</code>（ComfyUI 桥）、<code>skills/opentv-director</code>（导演提示词）。把一致性锁和 take 版本搬进你的平台。</p></div>
+    </div>
+
+    <figure>
+      <img src="docs/assets/readme/studio/adapt.zh-CN.webp" alt="短剧改编">
+      <figcaption><span>短剧改编入口：从视频链接、故事、样片或本地视频起手（官方截图）</span><a href="file:///D:/项目/openTV/docs/assets/readme/studio/adapt.zh-CN.webp" target="_blank">本地原图</a></figcaption>
+    </figure>
+
+    <h3>和你现有程序的边界（建议）</h3>
+    <ul>
+      <li><b>脚本管家 8960</b>：<b>已登记</b>为「短剧画布台（41730）」，分组「内容生产」，入口 <code>http://127.0.0.1:41730</code>，启动走 <code>启动短剧画布台.bat</code>，停按端口杀。</li>
+      <li><b>内容生产平台</b>：剧本质检/拆镜那条链路（<code>lib/qc.js</code>）继续用，OpenTV 只接它下游的"出片"环节，避免两套拆镜口径打架。</li>
+      <li><b>FreeVideo / ComfyUI</b>：都别让 OpenTV 再装一遍模型——<code>E:\FreeVideo</code> 和 <code>D:\ComfyUI</code> 已有全套 H3 量化权重与加速 LoRA。<b>本机已定：连 FreeVideo（8189）</b>，走它自带的 <code>FreeVideoGenerate</code>，不需要你导 API 工作流；8188 那套慢十倍，留着自己精细调片用。</li>
+    </ul>
+
+    <h3 id="flow">常用流程一步一步（建项目 → 放参考图 → 出图 → 出片 → 剪辑导出 · 按这台机器实配）</h3>
+    <p class="lead" style="margin-bottom:10px">下面每一步的按钮名、模型名都来自本机在跑的短剧画布台的真实界面文案；耗时是这台 RTX 4070（12 GB）上的实测。整条流程需要三样同时在线：<b>短剧画布台</b>（界面）、<b>FreeVideo</b>（出图 + 出片的内核）、<b>FCC 云端网关</b>（聊天 / AI 导演 / 拆镜用的文本模型，云端算，不占显存）。老版画布台内核（ComfyUI 8188）<b>不用开</b>，只在 FreeVideo 关掉时做出图兜底。</p>
+
+    <div class="note">
+      <b>开工前 30 秒自检。</b>① 在脚本管家里确认「短剧画布台」「FreeVideo」「FCC 云端网关」三个都在线（短剧画布台也可双击 <a href="file:///D:/项目/openTV/启动短剧画布台.bat">启动短剧画布台.bat</a>；FCC 没起时聊天/拆镜会报连不上，重起一下即可）。② 浏览器打开 <code>http://127.0.0.1:41730</code> 看到首页即正常。③ <b>本地大语言模型（8080）不要开</b>——它要 ≈11 GB 显存，一开 FreeVideo 就没地方；文本模型已在短剧画布里指到 FCC 云端网关（默认 <code>claude-sonnet-5-5</code>），所以聊天、拆镜、导演台全程不吃显存，可以边出片边聊。
+    </div>
+
+    <h3>第 1 步 · 建项目（三选一）</h3>
+    <ol>
+      <li><b>空白起手（推荐先走这条）</b>：首页点「新建画布创作」→ 进入一张空白画布（按当前默认画面比例，9:16）。节点自己一个个摆，最可控。</li>
+      <li><b>一句话起手</b>：首页大输入框「今天想拍什么故事？」里写一句需求 → 自动建项目并拉起 AI 导演台（走 FCC 云端网关，不占显存）→ 由它拆镜并自动搭节点。熟悉之后再走。</li>
+      <li><b>模板起手</b>：左侧「模板库」→ 选一套（如《别姬》）→ 用模板 → <b>实测 3 秒</b>建好，画布里 33 个节点（26 图片 / 5 视频 / 1 文本 / 1 剪辑器）带 6 条连线全摆好，直接改提示词就能跑。模板在线 139 套（社区 CDN），断网只剩 4 套内置。</li>
+    </ol>
+    <p>项目落在 <code>D:\OpenTVProjects\&lt;项目ID&gt;\</code>：画布存 <code>canvases\canvas-1.canvas.json</code>，生成的图在 <code>assets\images\</code>，视频在 <code>assets\videos\</code>，上传的参考素材在 <code>assets\files\</code>。想改画面比例在画布里改（图片/视频节点各自有竖横比与分辨率档位）。</p>
+
+    <h3>第 2 步 · 放参考图</h3>
+    <ul>
+      <li><b>上传本地图</b>：选中「图片节点」（或视频 / 音频节点）→ 右侧参数面板底部点「<b>上传</b>」→ 选文件；成功后提示“已添加 1 个参考素材”，素材挂在该节点的参考区并自动复制进项目 <code>assets\</code>。</li>
+      <li><b>用画布里的节点当参考</b>：从上游节点右边缘圆点拖线到目标节点；或在目标节点参数面板底部点「<b>画布参考</b>」挑一个节点（这会同时连线）。参考图的相对顺序 = 连线 / 添加的先后顺序。</li>
+      <li><b>图片节点两种模式都认本地模型</b>：右侧模式「文生图」/「参考编辑」任选，模型都选 <code>Qwen-Image 2.1 · Local Free（FreeVideo 出图 / 支持参考图）</code>。（本轮已把该模型的模式改成 文生图 + 参考编辑、并让本地分支把参考图转发给 FreeVideo；改完已重启短剧画布台，刷新页面即可。）</li>
+      <li><b>视频节点</b>：右侧模式有「文生视频 / 首帧生视频 / 首尾帧 / 全能参考 / 视频编辑」，用参考图走「<b>首帧生视频</b>」最稳（把图片节点连到视频节点的首帧输入）；「全能参考」多图在 FreeVideo 自带标注里属实验性，效果别期待太高。</li>
+      <li>界面自带提醒：<b>含写实人脸的参考图可能受到限制</b>——用真人肖像做参考时先小图试一张。</li>
+    </ul>
+
+    <h3>第 3 步 · 出图（FreeVideo 出图接口，实测 20 秒 ~ 5 分钟）</h3>
+    <ol>
+      <li>画布底部点「<b>生成图片</b>」，或画布空白处右键 →「在此位置创建节点」→「图片节点」（左侧「添加节点」→「图片」也行）。</li>
+      <li>在图片节点里写提示词；右侧参数面板：模式选「文生图」或「参考编辑」，模型选 <b>Qwen-Image 2.1 · Local Free（FreeVideo 出图 / 支持参考图）</b>，设好画面比例与分辨率。</li>
+      <li>按第 2 步挂好参考图（如需要）→ 点该节点上的「<b>运行此节点</b>」（或右键 →「运行此节点」）。进度在右上「<b>任务队列</b>」里看；不想等了就在队列里点「<b>取消任务</b>」（实测 5 秒内 FreeVideo 即空出来）。</li>
+      <li>结果落在 <code>D:\OpenTVProjects\&lt;项目&gt;\assets\images\</code>；同一节点可留多个版本，右键「重新生成」重抽。</li>
+    </ol>
+    <p><b>实测耗时（供估时间）</b>：直连 FreeVideo 出图接口 768×1344 带参考图 <b>20.2 秒</b>（首次冷启 36 秒，显存峰值 8.7 GB）；<b>走画布整链路的 9:16 带参考图（736×1280）这次实测 309 秒</b>（期间显卡一直 97% 在算，不是卡死——按 nvidia-smi 判断见下方“两个常见卡点”）。FreeVideo 没开时，本地出图会退回老版画布台内核（ComfyUI 8188）的 Qwen-Image GGUF，约 50 秒，前提是那个内核得先开。</p>
+    <div class="gallery">
+      <figure>
+        <img src="../OpenTVProjects/_probe_img_fv_0.jpg" alt="参考图">
+        <figcaption><span>输入参考图（768×1344，本地 FreeVideo 图接口直出样片）</span><a href="file:///D:/OpenTVProjects/_probe_img_fv_0.jpg" target="_blank">本地原图</a></figcaption>
+      </figure>
+      <figure>
+        <img src="../OpenTVProjects/_probe_img_edit.jpg" alt="带参考图出图结果">
+        <figcaption><span>本轮实测：参考图 + 提示词经画布「运行此节点」得到（736×1280，9:16 夜景街头换景，309 秒）</span><a href="file:///D:/OpenTVProjects/_probe_img_edit.jpg" target="_blank">本地原图</a></figcaption>
+      </figure>
+    </div>
+
+    <h3>第 4 步 · 出片（FreeVideo · MiniMax H3）</h3>
+    <ol>
+      <li>画布底部点「<b>生成视频</b>」，或右键 →「在此位置创建节点」→「视频节点」。</li>
+      <li>右侧参数面板：模式「文生视频」或「首帧生视频」（要图生视频就从图片节点连线过来）；模型选 <b>MiniMax H3 · Local Free (T2V / 首尾帧)</b>；要多图参考才选 <code>MiniMax H3 Ref2VA · Local Free (多图参考)</code>。</li>
+      <li>写镜头提示词（人物动作 + 运镜 + 光影），时长默认 5 秒、分辨率 720p。点「运行此节点」，右上「任务队列」看进度。</li>
+      <li>实测：<b>720p / 5 秒 / 两段加速 = 230 秒</b>（约 3 分 50 秒），样片 <a href="file:///D:/OpenTVProjects/_probe.mp4" target="_blank">_probe.mp4</a>（1.29 MB）。不满意右键「重新生成」，或在节点「版本（生成版本）」里挑另一个 take。</li>
+      <li><b>出片期间别做的事</b>：不要启动本地大语言模型（8080），不要把别的 GPU 任务打到 8188 内核——12 GB 显存只够 FreeVideo 一家（它自己吃 7–9 GB）。聊天、拆镜、写提示词交给 FCC 云端网关，随时都能用。</li>
+    </ol>
+
+    <h3>第 5 步 · 剪辑 + 导出成片</h3>
+    <ol>
+      <li><b>加剪辑器</b>：画布底部 / 右键 →「在此位置创建节点」→「<b>剪辑器</b>」（或左侧「添加节点」→「剪辑器」；官方一句话描述：多轨时间线可视化剪辑、字幕与成片导出）。</li>
+      <li><b>接素材</b>：把出好的视频节点（或图片节点，图片按每张 3 秒进片）依次连到「剪辑器」节点上，顺序即时间线顺序。没连素材直接跑会报：“没有已连接的视频或画面片段，请先连接素材节点到剪辑器。”</li>
+      <li><b>精修（可选）</b>：双击「剪辑器」进多轨时间线工作台——右侧面板可改片段（裁剪与精确时间：入点 / 出点 / 时长 / 分割 / 删除；播放倍速；原片音量）、音频（音量增益 / 静音）、字幕（字幕内容、样式、起止时间，可「应用到全部字幕」；合成 MP4 时把字幕烧录到画面并生成 <code>.srt</code>）。</li>
+      <li><b>导出</b>：点画布右上角「<b>导出成片</b>」→ 弹窗「导出与分享」→「导出位置」选「<b>本地下载</b>」（或选「画布 · 剪辑器节点」，则更新节点、原文件保留在项目里）→ 选分辨率、填文件名 →「<b>导出到本地</b>」→ 显示“成片已导出”后点「<b>下载 MP4</b>」。后端 FFmpeg 用 <code>E:\ffmpeg\bin\ffmpeg.exe</code>。</li>
+      <li><b>要继续精剪</b>：把导出的 MP4 拿去 <code>E:\AIGC studio</code> 的 concat 链路加转场 / 调色 / 片头——画布里的剪辑器只负责“顺序拼接 + 音轨 + 字幕烧录”这一步。</li>
+    </ol>
+
+    <h3>这张清单对应的本机配置（一表对照）</h3>
+    <table>
+      <thead><tr><th style="width:120px">环节</th><th style="width:190px">用谁</th><th>选什么（界面里的名字）</th><th style="width:170px">实测</th></tr></thead>
+      <tbody>
+        <tr><td><span>聊天 / AI 导演 / 拆镜</span></td><td><span>FCC 云端网关（免费额度）</span></td><td><span>短剧画布里默认文本模型 <code>claude-sonnet-5-5</code>（同网关 800+ 个模型可选）；云端算，<b>0 显存</b></span></td><td><span>连通 9 ms；可与出片并行</span></td></tr>
+        <tr><td><span>出图</span></td><td><span>FreeVideo 出图接口（Qwen-Image 2.1 Turbo）</span></td><td><span><code>Qwen-Image 2.1 · Local Free（FreeVideo 出图 / 支持参考图）</code>：文生图 + 参考编辑</span></td><td><span>接口直连带参考图 20.2 秒；画布整链带参考图 309 秒；显存峰值 8.7 GB</span></td></tr>
+        <tr><td><span>出片</span></td><td><span>FreeVideo（MiniMax H3）</span></td><td><span><code>MiniMax H3 · Local Free (T2V / 首尾帧)</code>；多图参考用 <code>MiniMax H3 Ref2VA · Local Free (多图参考)</code></span></td><td><span>720p / 5 秒 = 230 秒（7–9 GB 显存）</span></td></tr>
+        <tr><td><span>拼接 / 字幕 / 导出</span></td><td><span>短剧画布台内置剪辑器 + FFmpeg</span></td><td><span>「剪辑器」节点 + 右上「导出成片」→「导出到本地」→「下载 MP4」</span></td><td><span>FFmpeg <code>E:\ffmpeg\bin\ffmpeg.exe</code></span></td></tr>
+        <tr><td><span>作品存放</span></td><td><span>—</span></td><td><span><code>D:\OpenTVProjects\&lt;项目ID&gt;\</code>：<code>assets\images</code> · <code>assets\videos</code> · <code>assets\files</code> · <code>canvases</code></span></td><td><span>本项目现有 2 个作品目录</span></td></tr>
+      </tbody>
+    </table>
+
+    <div class="note w">
+      <b>两个常见卡点。</b>① 任务进度停在 88% 不动：先看 <code>nvidia-smi</code>——显卡利用率 90%+ 说明还在算，耐心等（本轮 309 秒那次就是这样）；显卡 0% 持续 1 分钟以上才是真卡住，去「任务队列」点「取消任务」，5 秒内 FreeVideo 就空出来。② 「参考编辑」模式下看不到本地出图模型：那是旧版本的模型能力表造成的；本轮已改 <code>server/providers/local-video.ts</code>（该模型补上 <code>image-to-image</code> 与参考图支持）和 <code>server/providers/store.ts</code>（本地出图分支把参考图与种子传给 FreeVideo），已重启短剧画布台并实测跑通，刷新页面重选模型即可。
+    </div>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<!-- ===== 十、速查 ===== -->
+<section id="cheat">
+  <div class="wrap">
+    <h2><span class="n">10</span>一页速查</h2>
+    <div class="kv">
+      <span class="k2">本地仓库</span><span><a href="file:///D:/项目/openTV" target="_blank">D:\项目\openTV</a>（main，提交 988409a，2026-12-17）</span>
+      <span class="k2">启动（日常）</span><span>脚本管家点「短剧画布台」；或双击 <a href="file:///D:/项目/openTV/启动短剧画布台.bat">启动短剧画布台.bat</a>（当前已在线）：<code>http://127.0.0.1:41730</code></span>
+      <span class="k2">作品目录</span><span><code>D:\OpenTVProjects</code>（环境变量 <code>OPENTV_PROJECTS_DIR</code> 指定）</span>
+      <span class="k2">配置文件</span><span><a href="file:///D:/项目/openTV/.env.local">.env.local</a>（Key / 模板 CDN）；环境变量类开关写进 bat</span>
+      <span class="k2">开发热更</span><span><code>npm run dev</code>（server + vite 并行）</span>
+      <span class="k2">MCP 接入</span><span><code>npm run setup -- --host codex|claude|agy|cursor|opencode|deepseek|workbuddy</code>，然后 <code>npm run mcp:check</code></span>
+      <span class="k2">MCP 端点</span><span><code>http://127.0.0.1:41730/mcp</code>（Streamable HTTP）或 <code>~/.opentv/run-mcp.mjs</code>（stdio）</span>
+      <span class="k2">关键开关</span><span><code>OPENTV_TELEMETRY=0</code>、<code>OPENTV_PRISM_ENV=off</code>、<code>OPENTV_LOCAL_H3_URL</code>（出片引擎）、<code>OPENTV_LOCAL_IMAGE_URL</code>（出图引擎）、<code>OPENTV_LOCAL_H3_WORKFLOW</code>、<code>FFMPEG_PATH</code></span>
+      <span class="k2">常用流程</span><span><a href="#flow">建项目 → 放参考图 → 出图 → 出片 → 剪辑导出</a>（09 节末尾，按本机实配的 5 步清单）</span>
+      <span class="k2">实测耗时</span><span>出片 720p / 5 秒 → <b>230 秒</b>（FreeVideo）；出图带参考图 → 直连接口 20 秒、走画布整链 309 秒（FreeVideo 出图接口，模型名 <code>Qwen-Image 2.1 · Local Free</code>）；FreeVideo 没开时约 50 秒（老版画布台内核 Qwen-Image GGUF）</span>
+      <span class="k2">显存排班</span><span>聊天走云端网关（0 GB，可边出片边聊）；聊天走本地大模型（≈11 GB，与出片二选一）</span>
+      <span class="k2">开源边界</span><span>核心 Apache-2.0；<code>prism-client</code>（素材广场）、<code>vela-cli</code>（官方登录）为 UNLICENSED 私有包；登录可选，素材广场 139 套在线、离线仅 4 套</span>
+      <span class="k2">文档入口</span><span><a href="file:///D:/项目/openTV/README.zh-CN.md" target="_blank">README.zh-CN.md</a> · <a href="file:///D:/项目/openTV/install.md" target="_blank">install.md</a> · <a href="file:///D:/项目/openTV/AGENTS.md" target="_blank">AGENTS.md</a> · <a href="file:///D:/项目/openTV/docs/PRODUCT_SPEC.md" target="_blank">PRODUCT_SPEC.md</a></span>
+      <span class="k2">必读代码</span><span><a href="file:///D:/项目/openTV/server/providers/local-video.ts" target="_blank">server/providers/local-video.ts</a>（ComfyUI 桥）· <a href="file:///D:/项目/openTV/server/mcp/tools.ts" target="_blank">server/mcp/tools.ts</a>（工具定义）· <a href="file:///D:/项目/openTV/shared/model-presets.ts" target="_blank">shared/model-presets.ts</a>（104 个模型预设）</span>
+      <span class="k2">本地 H3 说明</span><span><a href="file:///D:/项目/openTV/scripts/local-h3/README.md" target="_blank">scripts/local-h3/README.md</a>（官方 134 GB 参考权重的平台要求；本机已有量化版，不必照做）</span>
+      <span class="k2">发布记录</span><span><a href="file:///D:/项目/openTV/docs/release-notes/v0.1.4.md" target="_blank">v0.1.4 说明</a>（含"已知问题与限制"清单，建议先读这节）</span>
+    </div>
+    <a class="top" href="#top">↑ 返回顶部</a>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p style="margin:0 0 8px">数据来源：本地克隆的仓库（nexu-io/opentv，main @ 988409a）、<code>README.zh-CN.md</code>、<code>AGENTS.md</code>、<code>docs/PRODUCT_SPEC.md</code>、<code>docs/release-notes/v0.1.4.md</code>、<code>scripts/local-h3/README.md</code>、<code>server/providers/local-video.ts</code> 源码，以及本机环境实测（Node / npm / FFmpeg / 显卡）。星标数取自 shields 徽章接口，接口限流时会有偏差。</p>
+    <p style="margin:0">价格与"1/10 成本"表述为官方 README 口径，已在对应位置标注；本页的 12 镜重算与评分为我的独立推算，不构成采购或投放建议。</p>
+  </div>
+</footer>
+
+</body>
+</html>
