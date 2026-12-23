@@ -21,6 +21,50 @@ const ACP_CATALOG_GRACE_MS = 3_500;
 const MAX_NDJSON_BYTES = 4 * 1024 * 1024;
 const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+/**
+ * Inspect the dsh local credential store without calling the model API.
+ * dsh resolves credentials in this precedence: stored `.credentials.yaml`,
+ * launch environment, project `.env`, harness home `.env`. The OpenTV backend
+ * inherits the user-level environment, so we check the store file and env.
+ */
+async function inspectDshAuth(): Promise<'ready' | 'missing' | 'unknown'> {
+  const envKey = process.env.DEEPSEEK_API_KEY?.trim();
+  if (envKey) return 'ready';
+
+  const dshHome = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh');
+  const credPath = path.join(dshHome, '.credentials.yaml');
+  let raw: string;
+  try {
+    raw = await readFile(credPath, 'utf8');
+  } catch {
+    return 'missing';
+  }
+
+  let section: 'refs' | 'records' | null = null;
+  let hasApiKey = false;
+  let hasAccountGrant = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const indent = line.length - line.trimStart().length;
+    const trimmed = line.trim();
+    if (indent === 0) {
+      if (trimmed.startsWith('refs:')) section = 'refs';
+      else if (trimmed.startsWith('records:')) section = 'records';
+      else section = null;
+    }
+    if (section === 'refs') {
+      const m = trimmed.match(/DEEPSEEK_API_KEY:\s*(.+)$/);
+      if (m) {
+        const v = m[1].trim().replace(/^['"]|['"]$/g, '');
+        if (v) hasApiKey = true;
+      }
+    }
+    if (section === 'records' && /deepseek-account-platform\//.test(trimmed)) {
+      hasAccountGrant = true;
+    }
+  }
+  return hasApiKey || hasAccountGrant ? 'ready' : 'missing';
+}
+
 export interface BuiltinAgentDef {
   id: string;
   label: string;
@@ -1722,13 +1766,15 @@ async function probeBuiltinAgent(
   const authPromise = authArgs ? safeExec(binPath, authArgs, probeTimeout, signal) : Promise.resolve(null);
 
   if (def.id === 'dsh') {
-    const [verRes, help] = await Promise.all([
+    const [verRes, help, dshAuth] = await Promise.all([
       versionPromise,
-      safeExec(binPath, ['--profile', 'headless', '--help'], Math.min(probeTimeout, 4_000), signal),
+      safeExec(binPath, ['--profile', 'headless', '--help'], Math.min(probeTimeout, 9_000), signal),
+      inspectDshAuth(),
     ]);
     noteExec(verRes);
     noteExec(help);
     version = parseVersion(verRes.text);
+    auth = dshAuth;
     if (/MISSING_CREDENTIAL/i.test(help.text)) auth = 'missing';
   } else {
     const helpPromise = safeExec(binPath, [...(def.startArgs ?? []), '--help'], helpTimeout, signal);
