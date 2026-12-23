@@ -9,6 +9,7 @@ rem Pictures: FreeVideo's own picture API first (~20s warm); this URL is only th
 set "OPENTV_LOCAL_IMAGE_URL=http://127.0.0.1:8188"
 set "FFMPEG_PATH=E:\ffmpeg\bin\ffmpeg.exe"
 set "FFPROBE_PATH=E:\ffmpeg\bin\ffprobe.exe"
+set "OPENTV_VOICE_SENSEVOICE_URL=http://127.0.0.1:8083/v1/audio/transcriptions"
 rem Already running? Just open its page (hidden probe) and exit. Do not touch the code page before
 rem this: a UTF-8 page makes cmd hand the Chinese install path to powershell garbled, the probe then
 rem fails and a second server would be started on a taken port.

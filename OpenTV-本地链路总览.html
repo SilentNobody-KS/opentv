@@ -49,7 +49,7 @@
     <h1>OpenTV 本地模型链路总览</h1>
     <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
-      <span class="chip">生成时间：2026-12-21 17:53</span>
+      <span class="chip">生成时间：2026-12-23 19:40</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
       <span class="chip">作品目录：D:\OpenTVProjects</span>
     </div>
@@ -94,9 +94,9 @@
         </tr>
         <tr>
           <td>语音识别（STT）</td>
-          <td>本机暂无识别权重</td>
-          <td><span class="tag warn">搁置</span></td>
-          <td>按当前安排先不接入；需要时可在设置页下载流式识别模型，或外接已有本地识别端点。</td>
+          <td><code>SenseVoice int8</code> · 本地离线识别（8083）</td>
+          <td><span class="tag ok">已接通</span></td>
+          <td>复用 H3 环境 onnxruntime，权重在 <code>E:\AI\sensevoice-asr\models</code>；走 CPU 推理不占显存。OpenTV 状态 <code>sensevoiceReady=true</code>，端到端转写约百毫秒级。</td>
         </tr>
       </tbody>
     </table>
@@ -127,6 +127,8 @@
     <h2>三、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
+      <dt>本地端点环境</dt><dd><code>D:\项目\openTV\.env.local</code>（启动时补入 process.env；语音识别端点 <code>OPENTV_VOICE_SENSEVOICE_URL</code>）</dd>
+      <dt>识别服务</dt><dd><code>E:\AI\sensevoice-asr\server.py</code>（8083），启动脚本 <code>启动识别服务.bat</code>，已挂开机启动项</dd>
       <dt>守护脚本</dt><dd><code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code>，日志同目录 <code>gpu-dual-mode-guard.log</code></dd>
       <dt>OpenTV 启动</dt><dd><code>D:\项目\openTV\启动短剧画布台.bat</code>，已挂开机启动项</dd>
       <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台与显存守护两条登记</dd>
@@ -137,10 +139,10 @@
   <section>
     <h2>四、待办清单</h2>
     <ul>
-      <li>语音识别（STT）：暂搁置；需要时下载流式识别模型或外接本地识别端点。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>显存守护阈值：可按实际出片时长与响应速度，在守护脚本参数里调整让位 / 回拉等待秒数。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
+      <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>
   </section>
