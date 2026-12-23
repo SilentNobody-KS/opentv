@@ -138,6 +138,20 @@
     <div class="note">
       关键约束：本机显卡 12GB，FreeVideo 启动即预载视频模型占满显存，与本地大模型不能共存。本机为 WDDM 模式，<code>nvidia-smi</code> 进程级显存全部读不到（N/A），守护改用「引擎在线探活 + 总显存水位」判断，不依赖进程级显存累加。大模型本体在内存中（约 16.7GB），让出显存后纯 CPU 推理约 6 token/秒。守护脚本在后台运行并加入开机自启。
     </div>
+    <div class="note" style="margin-top:16px;border-left-color:var(--accent)">
+      <b>对话 Agent 与出片工具链路（2026-12-23 核实）</b>
+      <div class="flow" style="margin-top:10px">
+        <div class="card">
+          <h3>OpenTV 智能体（opentv-native · 原生回环）</h3>
+          <p><span class="tag ok">工具回环完整</span> 后端把看画布、加节点、连线、跑节点、查任务等工具作为函数调用交给文本模型；模型边规划边调用，后端执行后把结果回灌对话。历史会话里「边对话边出片」的记录来自这条：查项目快照 → 查节点 → 列模型 → 加节点 → 连线 → <code>run_node</code> 提交 FreeVideo → 查任务。文本推理走配置的文本渠道（该会话记录指向本地 35B）。</p>
+        </div>
+        <div class="card">
+          <h3>dsh（DeepSeek Harness · 外部 CLI，当前默认）</h3>
+          <p><span class="tag warn">仅文本单向</span> 后端把任务提示（含 MCP 地址、工作目录）交给 dsh 子进程，目前只回收 dsh 回的文本；后端不解析、不代执行其工具调用，dsh profile 也未挂 OpenTV 会话 MCP 插件。现状：dsh 会话以对话/规划为主，不会自动驱动 FreeVideo 出片；出片仍走画布节点。</p>
+        </div>
+      </div>
+      <p style="margin-top:10px">要让 dsh 也能边对话边出片，需两步：① headless profile 挂 <code>dsh-mcp-client</code> 指向 OpenTV 会话 MCP；② 后端 dsh 适配器补工具调用回环（解析并代执行）。当前未做。</p>
+    </div>
   </section>
 
   <section>
@@ -181,6 +195,7 @@
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
+      <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
       <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>
