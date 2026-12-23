@@ -37,10 +37,15 @@
   ul li:last-child{border-bottom:none}
   ul li::before{content:"▸";position:absolute;left:0;color:var(--accent)}
   .note{margin-top:14px;font-size:12.5px;color:var(--muted);background:var(--bg3);border-left:3px solid var(--warn);padding:10px 14px;border-radius:0 10px 10px 0}
-  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;font-size:13px}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:6px 14px;font-size:13px}
   .kv dt{color:var(--muted)}
   .kv dd{color:var(--text)}
   footer{margin-top:30px;color:var(--muted);font-size:12px;text-align:center}
+  .trace{background:var(--bg3);border:1px solid var(--line);border-radius:12px;padding:15px;margin-top:10px}
+  .trace h3{font-size:13px;color:var(--accent);margin-bottom:8px}
+  .trace .row{font-size:12.5px;padding:6px 0;border-bottom:1px dashed var(--line)}
+  .trace .row:last-child{border-bottom:none}
+  .trace .lab{color:var(--warn);margin-right:6px}
 </style>
 </head>
 <body>
@@ -49,7 +54,7 @@
     <h1>OpenTV 本地模型链路总览</h1>
     <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
-      <span class="chip">生成时间：2026-12-23 19:40</span>
+      <span class="chip">更新时间：2026-12-23 20:56</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
       <span class="chip">作品目录：D:\OpenTVProjects</span>
     </div>
@@ -65,20 +70,20 @@
         <tr>
           <td>对话 / 看图大脑</td>
           <td><code>qwen36-vl</code> · 本机 35B 多模态（8080）</td>
-          <td><span class="tag ok">已接通</span></td>
-          <td>OpenTV 目录内识别为「Qwen3.6-35B 本地多模态（看图+对话）」，带 VISION 标签；默认视觉模型已指本地。</td>
+          <td><span class="tag warn">出片让位中</span></td>
+          <td>当前出片引擎在线，按互斥规则大模型已自动卸载让出显存；关闭出片引擎后守护会自动回拉。引擎离线时由本机 35B 看图+对话。</td>
         </tr>
         <tr>
           <td>出图</td>
           <td><code>local/minimax-h3-image</code> · FreeVideo（8189）</td>
-          <td><span class="tag ok">已切本地</span></td>
-          <td>默认出图模型走本地 FreeVideo；云端出图模型不再作为默认。</td>
+          <td><span class="tag ok">已接通</span></td>
+          <td>渠道实测连通：FreeVideo v0.34.0 · RTX 4070，约 10ms，本地模型 3 个。默认出图走本地 FreeVideo。</td>
         </tr>
         <tr>
           <td>视频生成</td>
           <td><code>local/minimax-h3-fl2va</code> · FreeVideo（8189）</td>
-          <td><span class="tag ok">已切本地</span></td>
-          <td>支持文生视频、首尾帧；另有多图参考 <code>local/minimax-h3-ref2va</code>。</td>
+          <td><span class="tag ok">已接通</span></td>
+          <td>支持文生视频、首尾帧；多图参考 <code>local/minimax-h3-ref2va</code>（角色复刻动作用此档）。</td>
         </tr>
         <tr>
           <td>OpenTV 画布台</td>
@@ -87,16 +92,16 @@
           <td>画布编排、AI 导演拆镜、角色一致性锁、多版本 take、FFmpeg 出片。</td>
         </tr>
         <tr>
-          <td>配音 / TTS</td>
-          <td>云端语音模型（默认）</td>
-          <td><span class="tag warn">本地未接</span></td>
-          <td>本机暂无本地 TTS 引擎，暂保留云端默认；后续需要再补本地配音链路。</td>
-        </tr>
-        <tr>
           <td>语音识别（STT）</td>
           <td><code>SenseVoice int8</code> · 本地离线识别（8083）</td>
           <td><span class="tag ok">已接通</span></td>
           <td>复用 H3 环境 onnxruntime，权重在 <code>E:\AI\sensevoice-asr\models</code>；走 CPU 推理不占显存。OpenTV 状态 <code>sensevoiceReady=true</code>，端到端转写约百毫秒级。</td>
+        </tr>
+        <tr>
+          <td>配音 / TTS</td>
+          <td>云端语音模型（默认）</td>
+          <td><span class="tag warn">本地未接</span></td>
+          <td>本机暂无本地 TTS 引擎，暂保留云端默认；后续需要再补本地配音链路。</td>
         </tr>
       </tbody>
     </table>
@@ -106,43 +111,61 @@
     <h2>二、显存互斥规则（12GB 显存）</h2>
     <div class="flow">
       <div class="card">
-        <h3>聊天 / 看图模式</h3>
-        <p>大模型驻留，出片引擎让出显存。此时对话与看图由本机 35B 处理，响应受纯 CPU 推理影响，单次回答偏慢属正常。</p>
-      </div>
-      <div class="card">
         <h3>出图 / 出片模式</h3>
-        <p>出片引擎占显存时，守护脚本先结束本地大模型让出显存，避免显存挤爆导致推理速度坍塌。</p>
+        <p>出片引擎（8189 / 8188）在线即进入出片模式：FreeVideo 启动会按上次设置预载视频模型，12G 显存基本占满。此时守护卸载本地大模型让位，且<b>不自动回拉</b>，避免两者抢显存挤爆。</p>
       </div>
       <div class="card">
-        <h3>空闲回拉</h3>
-        <p>出片引擎空闲满约 90 秒后，守护脚本自动重新拉起本地大模型，回到聊天模式，无需手动操作。</p>
+        <h3>纯聊天 / 看图模式</h3>
+        <p>出片引擎关闭（离线）后，守护检测到引擎离线，自动把本地 35B 拉回常驻，回到聊天看图模式。无需手动启停。</p>
+      </div>
+      <div class="card">
+        <h3>探活与防抖</h3>
+        <p>生成引擎探活走 <code>/system_stats</code>（ComfyUI 内核，无 <code>/v1/models</code>）；连续 2 轮探测失败才判离线，避免单次探活抖动误翻转模式。</p>
       </div>
     </div>
     <div class="note">
-      关键约束：本机显卡 12GB 显存，35B 本体在内存中（约 16.7GB），不能让大模型与出片引擎同时满负载；此前大模型被挤到不足 0.5 token/秒，让出显存后恢复到约 6 token/秒。守护脚本已在后台运行并加入开机自启。
+      关键约束：本机显卡 12GB，FreeVideo 启动即预载视频模型占满显存，与本地大模型不能共存。本机为 WDDM 模式，<code>nvidia-smi</code> 进程级显存全部读不到（N/A），守护改用「引擎在线探活 + 总显存水位」判断，不依赖进程级显存累加。大模型本体在内存中（约 16.7GB），让出显存后纯 CPU 推理约 6 token/秒。守护脚本在后台运行并加入开机自启。
     </div>
   </section>
 
   <section>
-    <h2>三、关键配置位置</h2>
+    <h2>三、本次故障排查记录（视频节点「网络连接异常」）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row">画布「角色复刻动作」节点报「网络连接异常，请检查网络或代理设置后重试」，<code>run_node</code> 执行失败；文案由 <code>fetch failed / ECONNREFUSED</code> 一类网络层错误映射。</div>
+      <h3 style="margin-top:12px">根因</h3>
+      <div class="row"><span class="lab">①</span>本地视频渠道 <code>local-minimax-h3</code> 指向 <code>127.0.0.1:8189</code>，但 FreeVideo 引擎当时未监听，节点提交被拒绝连接。</div>
+      <div class="row"><span class="lab">②</span>FreeVideo 启动 <code>启动FreeVideo.bat</code> 内 <code>chcp 65001</code> 切到 UTF-8 代码页，而文件中文为 GBK 字节，解析错位把命令行切碎：<code>cd</code> 路径失败、python 未拉起（报错 <code>'189' 不是内部命令</code>、<code>系统找不到路径</code>）。</div>
+      <div class="row"><span class="lab">③</span>旧守护对生成引擎误用大模型端点 <code>/v1/models</code> 探活，ComfyUI 无此接口，一直判引擎离线；且忙判定依赖读不到的进程显存。</div>
+      <h3 style="margin-top:12px">修复</h3>
+      <div class="row"><span class="lab">✓</span>拉起 FreeVideo 8189，后端渠道测试通过（Connected v0.34.0 · RTX 4070，3 个本地模型）。</div>
+      <div class="row"><span class="lab">✓</span>启动 bat 去掉 <code>chcp 65001</code>，按 GBK(936) 编码重写，脚本管家同款 <code>cmd /c bat</code> 链路可在约 30 秒内拉起引擎。</div>
+      <div class="row"><span class="lab">✓</span>守护探活端点改为 <code>/system_stats</code>；互斥语义改为「引擎在线不回拉大模型、引擎离线回拉」；加连续失败防抖与 5s 超时。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
       <dt>本地端点环境</dt><dd><code>D:\项目\openTV\.env.local</code>（启动时补入 process.env；语音识别端点 <code>OPENTV_VOICE_SENSEVOICE_URL</code>）</dd>
       <dt>识别服务</dt><dd><code>E:\AI\sensevoice-asr\server.py</code>（8083），启动脚本 <code>启动识别服务.bat</code>，已挂开机启动项</dd>
+      <dt>出片引擎</dt><dd><code>E:\FreeVideo\启动FreeVideo.bat</code>（8189，GBK 编码，勿再存成 UTF-8 / 勿加 chcp 65001）；Python 环境 <code>FreeVideo-engine\envs\comfyui-78e78106bfd5b6e5</code></dd>
       <dt>守护脚本</dt><dd><code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code>，日志同目录 <code>gpu-dual-mode-guard.log</code></dd>
       <dt>OpenTV 启动</dt><dd><code>D:\项目\openTV\启动短剧画布台.bat</code>，已挂开机启动项</dd>
-      <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台与显存守护两条登记</dd>
-      <dt>Git 远端</dt><dd>个人 fork：<code>https://github.com/SilentNobody-KS/opentv.git</code>，本地提交已推送</dd>
+      <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台、识别服务、出片引擎与显存守护登记</dd>
+      <dt>Git 远端</dt><dd>个人 fork：<code>https://github.com/SilentNobody-KS/opentv.git</code>，本地代码改动提交后推送</dd>
     </dl>
   </section>
 
   <section>
-    <h2>四、待办清单</h2>
+    <h2>五、待办清单</h2>
     <ul>
+      <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
-      <li>显存守护阈值：可按实际出片时长与响应速度，在守护脚本参数里调整让位 / 回拉等待秒数。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
+      <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>
   </section>
