@@ -101,13 +101,13 @@
           <td>本机 Agent（dsh）<br>Web 界面（3080）</td>
           <td><code>DeepSeek Harness</code> v0.2.2-rc1 · <code>127.0.0.1:3080</code></td>
           <td><span class="tag ok">探测 ready · 可进入</span></td>
-          <td>OpenTV 后端已读到本机 dsh 凭据（账号 token + API Key），登录态 ready；内置 DeepSeek 官方路由。Web 界面走本地握手：启动时生成一次性 <code>?token=</code> 地址，浏览器打开后种下 30 天 cookie，之后裸地址直接进；裸访无 cookie 返回 401 属正常握手拦截。凭据是否过期尚未实测。</td>
+          <td>OpenTV 后端已读到本机 dsh 凭据（账号 token + API Key），登录态 ready；内置 DeepSeek 官方路由。Web 界面走本地握手：启动时生成一次性 <code>?token=</code> 地址，浏览器打开后种下 30 天 cookie，之后裸地址直接进；裸访无 cookie 返回 401 属正常握手拦截；若 cookie 过期再遇 401，重启一次 dsh 服务即可重新握手。API Key 有效性已经 headless 实测通过。</td>
         </tr>
         <tr>
           <td>dsh headless 子任务<br>（OpenTV 调用链路）</td>
           <td><code>--profile headless</code> · 一次性任务</td>
-          <td><span class="tag warn">凭据链路已修 · 待实测</span></td>
-          <td>dsh-headless bundle 默认把凭据插件禁用，一次性任务只认启动环境变量、不读凭据库；OpenTV 环境未设 <code>DEEPSEEK_API_KEY</code>，故报 <code>MISSING_CREDENTIAL</code>。已在 headless profile 的 <code>cordis.patch.yml</code> 重新启用本地凭据库（<code>dsh-credentials-local</code>），让其直接读 <code>.credentials.yaml</code> 的 refs；尚未发真实任务验证（需云端额度）。</td>
+          <td><span class="tag ok">凭据链路已实测通过</span></td>
+          <td>dsh-headless bundle 默认把凭据插件禁用，一次性任务只认启动环境变量、不读凭据库；OpenTV 环境未设 <code>DEEPSEEK_API_KEY</code>，故报 <code>MISSING_CREDENTIAL</code>。已在 headless profile 的 <code>cordis.patch.yml</code> 重新启用本地凭据库（<code>dsh-credentials-local</code>），让其直接读 <code>.credentials.yaml</code> 的 refs。实测：不注入 <code>DEEPSEEK_API_KEY</code> 环境变量、仅靠凭据库跑最小 headless 任务，EXIT=0，DeepSeek 官方路由加载 2 个模型并正常返回 <code>OK</code>，Key 有效、链路打通。后端拼装子进程环境时 <code>DSH_HOME</code> 不在剥离清单，原样透传。</td>
         </tr>
         <tr>
           <td>配音 / TTS</td>
@@ -167,7 +167,7 @@
       <dt>OpenTV 启动</dt><dd><code>D:\项目\openTV\启动短剧画布台.bat</code>，已挂开机启动项</dd>
       <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台、识别服务、出片引擎与显存守护登记</dd>
       <dt>dsh 凭据库</dt><dd><code>E:\DeepSeek Harness\.dsh-home\.credentials.yaml</code>（<code>refs.DEEPSEEK_API_KEY</code> 存 API Key；<code>records</code> 存账号 OAuth grant）；<code>DSH_HOME</code> 指向 <code>.dsh-home</code>。接其他云端在 <code>profiles\web\cordis.patch.yml</code> 的 <code>llm-pi-ai.providers</code> 自定义 provider，<code>apiKeyEnv</code> 指向环境变量/凭据 refs。</dd>
-      <dt>dsh headless 覆盖</dt><dd><code>.dsh-home\profiles\headless\cordis.patch.yml</code>：重新启用本地凭据库（覆盖 bundle 的 <code>credentials disabled: true</code>）；原配置备份为 <code>cordis.patch.yml.bak-20261223</code>。web profile 配置在 <code>profiles\web\cordis.patch.yml</code>（minimax-cn / local-llama 渠道），与 headless 互不影响。</dd>
+      <dt>dsh headless 覆盖</dt><dd><code>.dsh-home\profiles\headless\cordis.patch.yml</code>：重新启用本地凭据库（覆盖 bundle 的 <code>credentials disabled: true</code>）；原配置备份为 <code>cordis.patch.yml.bak-20261223</code>。web profile 配置在 <code>profiles\web\cordis.patch.yml</code>（minimax-cn / local-llama 渠道），与 headless 互不影响。启动 <code>启动短剧画布台.bat</code> 已兜底显式设置 <code>DSH_HOME=E:\DeepSeek Harness\.dsh-home</code> 与 <code>DSH_TELEMETRY_MODE=DISABLED</code>，避免环境变量继承丢失。</dd>
       <dt>dsh Web 启动链路</dt><dd>桌面快捷方式 <code>DeepSeek Harness.lnk</code> → <code>start-dsh.cmd</code> → <code>open-dsh-web.ps1</code>（确保服务在跑，按日志取当前进程的握手地址打开）；后台静默拉起 <code>start-dsh-hidden.ps1</code>，登录自启由计划任务「DeepSeek Harness Web UI」触发；启动日志 <code>.dsh-home\logs\web-out.log</code>（含 <code>?token=</code> 握手地址）。端口 <code>3080</code>。</dd>
       <dt>Git 远端</dt><dd>个人 fork：<code>https://github.com/SilentNobody-KS/opentv.git</code>，本地代码改动提交后推送</dd>
     </dl>
@@ -180,7 +180,7 @@
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
-      <li>dsh headless 凭据验证：已在 headless profile 重新启用本地凭据库，理论上可直接读 <code>.credentials.yaml</code> 的 API Key，无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>；需授权发一个最小 headless 任务确认链路打通且 Key 未过期（会消耗少量 DeepSeek 云端额度）。若 profile 覆盖不被运行时接受，备选方案是启动 OpenTV 时把 yaml 里的 Key 注入为进程环境变量。Web 界面入口已修复：3080 端口，快捷方式经编排脚本带握手地址打开；若浏览器 cookie 过期再遇 401，重启一次 dsh 服务即可重新握手。</li>
+      <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>
