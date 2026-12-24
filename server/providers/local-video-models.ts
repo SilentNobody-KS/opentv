@@ -106,11 +106,30 @@ export function buildLocalVideoModels(
       supportsReferenceImages: true,
       aliases: ['local-qwen-image', 'local/qwen-image-2.1-turbo'],
     },
+    {
+      id: 'local/realvisxl-openpose',
+      name: engine === 'comfyui'
+        ? 'RealVisXL V5 · SDXL OpenPose · ComfyUI 8188'
+        : 'RealVisXL V5 · SDXL OpenPose',
+      displayName: 'RealVisXL SDXL · OpenPose Pose',
+      providerId,
+      providerKind: 'local-video',
+      modality: 'image',
+      categories: ['TEXT-TO-IMAGE', 'IMAGE-TO-IMAGE', 'LOCAL'],
+      description: 'Bare ComfyUI 8188: RealVisXL V5 fp16 + SDXL OpenPose controlnet; pose reference goes through DWPose skeleton. Stronger limb follow than the Qwen int8 patch; occluded legs still depend on a correct skeleton. $0 local cost.',
+      costTier: 'budget-10x',
+      priceUsd: 0,
+      priceUnit: 'image',
+      priceLabel: 'Local · Free',
+      supportedModes: ['text-to-image', 'image-to-image'],
+      supportsReferenceImages: true,
+      aliases: ['local-sdxl-openpose', 'local/realvisxl-openpose'],
+    },
   ];
 
-  // 裸 ComfyUI(8188) 只跑 Qwen 2.1 图片栈；MiniMax H3 视频/图片节点留给 FreeVideo(8189)。
+  // 裸 ComfyUI(8188) 跑 Qwen 2.1 与 SDXL 两条图片栈；MiniMax H3 视频/图片节点留给 FreeVideo(8189)。
   const curated: ModelDescriptor[] = engine === 'comfyui'
-    ? curatedAll.filter((m) => m.id === 'local/qwen-image-2.1-turbo')
+    ? curatedAll.filter((m) => m.id === 'local/qwen-image-2.1-turbo' || m.id === 'local/realvisxl-openpose')
     : curatedAll;
 
   const seen = new Set(curated.map((m) => m.id));

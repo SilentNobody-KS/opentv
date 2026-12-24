@@ -1197,8 +1197,24 @@ const QWEN21_CLIP = 'qwen3vl_8b_bf16.safetensors';
 const QWEN21_VAE = 'qwen_image_2.1_vae_bf16.safetensors';
 const QWEN21_CTRL_PATCH = 'qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors';
 
+const SDXL_CKPT = 'RealVisXL_V5.0_fp16.safetensors';
+const SDXL_OPENPOSE_CTRL = 'controlnet-openpose-sdxl.safetensors';
+
 function isQwen21Model(model?: string): boolean {
   return /qwen[-_ ]?image[-_ ]?2\.?1/i.test(model || '');
+}
+
+function isSdxlModel(model?: string): boolean {
+  return /realvis|sdxl[-_ ]?(open)?pose/i.test(model || '');
+}
+
+// SDXL on a 12 GB card: keep the long side ≤ 1216 and short side ≤ 832, snapped to 16.
+function clampSdxlDimensions(width: number, height: number): { width: number; height: number } {
+  const round16 = (n: number) => Math.max(256, Math.round(n / 16) * 16);
+  const MAX_LONG = 1216;
+  const MAX_SHORT = 832;
+  const scale = Math.min(1, MAX_LONG / Math.max(width, height), MAX_SHORT / Math.min(width, height));
+  return { width: round16(width * scale), height: round16(height * scale) };
 }
 
 /**
@@ -1285,6 +1301,91 @@ function buildQwen21ComfyImageWorkflow(
   wf[decodeId] = { class_type: 'VAEDecode', inputs: { samples: [samplerId, 0], vae: [vaeId, 0] } };
   const saveId = allocId();
   wf[saveId] = { class_type: 'SaveImage', inputs: { images: [decodeId, 0], filename_prefix: 'opentv_qwen21_img' } };
+  return wf;
+}
+
+/**
+ * Build a standard ComfyUI /prompt workflow for the bare ComfyUI SDXL stack:
+ * RealVisXL V5 fp16 checkpoint + SDXL OpenPose ControlNet.
+ * refNames[1] is the optional pose reference (DWPose skeleton → OpenPose controlnet).
+ * The identity/clothing reference (refNames[0]) is not wired here yet; face/identity
+ * consistency can be layered on later with the local SDXL IPAdapter.
+ */
+function buildSdxlComfyImageWorkflow(
+  opts: { prompt: string; negativePrompt?: string; seed?: number },
+  refNames: string[],
+  width: number,
+  height: number,
+): Record<string, unknown> {
+  const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
+  const wf: Record<string, unknown> = {};
+  let nextId = 1;
+  const allocId = () => String(nextId++);
+
+  const ckptId = allocId();
+  wf[ckptId] = { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: SDXL_CKPT } };
+
+  const ctrlId = allocId();
+  wf[ctrlId] = { class_type: 'ControlNetLoader', inputs: { control_net_name: SDXL_OPENPOSE_CTRL } };
+
+  // Optional pose reference: skeleton → SDXL OpenPose controlnet.
+  let dwId: string | undefined;
+  if (refNames[1]) {
+    const poseImgId = allocId();
+    wf[poseImgId] = { class_type: 'LoadImage', inputs: { image: refNames[1] } };
+    dwId = allocId();
+    wf[dwId] = {
+      class_type: 'DWPreprocessor',
+      inputs: { image: [poseImgId, 0], detect_hand: 'disable', detect_body: 'enable', detect_face: 'enable' },
+    };
+  }
+
+  const posId = allocId();
+  wf[posId] = {
+    class_type: 'CLIPTextEncode',
+    inputs: { clip: [ckptId, 1], text: opts.prompt },
+  };
+  const negId = allocId();
+  wf[negId] = {
+    class_type: 'CLIPTextEncode',
+    inputs: { clip: [ckptId, 1], text: opts.negativePrompt || '' },
+  };
+
+  const latentId = allocId();
+  wf[latentId] = { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } };
+
+  const advInputs: Record<string, unknown> = {
+    positive: [posId, 0],
+    negative: [negId, 0],
+    control_net: [ctrlId, 0],
+    strength: 0.9,
+    start_percent: 0.0,
+    end_percent: 1.0,
+  };
+  if (dwId) advInputs.image = [dwId, 0];
+  const advId = allocId();
+  wf[advId] = { class_type: 'ControlNetApplyAdvanced', inputs: advInputs };
+
+  const samplerId = allocId();
+  wf[samplerId] = {
+    class_type: 'KSampler',
+    inputs: {
+      model: [ckptId, 0],
+      positive: [advId, 0],
+      negative: [advId, 1],
+      latent_image: [latentId, 0],
+      seed,
+      steps: 25,
+      cfg: 6.5,
+      sampler_name: 'dpmpp_2m',
+      scheduler: 'karras',
+      denoise: 1.0,
+    },
+  };
+  const decodeId = allocId();
+  wf[decodeId] = { class_type: 'VAEDecode', inputs: { samples: [samplerId, 0], vae: [ckptId, 2] } };
+  const saveId = allocId();
+  wf[saveId] = { class_type: 'SaveImage', inputs: { images: [decodeId, 0], filename_prefix: 'opentv_sdxl_img' } };
   return wf;
 }
 
@@ -1496,7 +1597,15 @@ export async function generateLocalImage(
   }
 
   let workflow: Record<string, unknown>;
-  if (isQwen21Model(opts.model)) {
+  if (isSdxlModel(opts.model)) {
+    const sdxlSize = clampSdxlDimensions(width, height);
+    workflow = buildSdxlComfyImageWorkflow(
+      { prompt: opts.prompt, negativePrompt: opts.negativePrompt, seed },
+      refNames,
+      sdxlSize.width,
+      sdxlSize.height,
+    );
+  } else if (isQwen21Model(opts.model)) {
     workflow = buildQwen21ComfyImageWorkflow(
       { prompt: opts.prompt, negativePrompt: opts.negativePrompt, seed },
       refNames,
