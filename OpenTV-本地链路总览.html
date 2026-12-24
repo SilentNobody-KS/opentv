@@ -74,10 +74,16 @@
           <td>当前出片引擎在线，按互斥规则大模型已自动卸载让出显存；关闭出片引擎后守护会自动回拉。引擎离线时由本机 35B 看图+对话。<b>函数调用（工具调用）已实测通过</b>：带工具定义的最小请求返回合法 <code>tool_calls</code>，工具选对、必填参数填对（<code>type=image</code> / <code>label=角色参考图</code>），具备撑起原生回环的基础能力。</td>
         </tr>
         <tr>
-          <td>出图</td>
+          <td>出图 · 纯文生图</td>
           <td><code>local/minimax-h3-image</code> · FreeVideo（8189）</td>
           <td><span class="tag ok">已接通 · 实测出图</span></td>
-          <td>FreeVideo 引擎在线、图片模型就绪。已在画布节点端到端实测：文生图 2K 9:16（1536×2720）成功出图、零成本，成品落项目 <code>assets/images</code>。链路走 FreeVideo 私有图片协议（见第六节）。注意：本地该图片模型当前只支持文生图，不支持参考图图生图（i2i）。</td>
+          <td>FreeVideo 引擎在线、模型就绪。已在画布节点端到端实测：文生图 2K 9:16（1536×2720）成功出图、零成本。链路走 FreeVideo 私有图片协议（见第六节）。<b>仅支持文生图</b>，挂参考图会被校验拦下（<code>image_reference_model_conflict</code>）。</td>
+        </tr>
+        <tr>
+          <td>出图 · 参考图换装</td>
+          <td><code>local/qwen-image-2.1-turbo</code> · FreeVideo（8189）</td>
+          <td><span class="tag ok">已挂载 · i2i 实测通过</span></td>
+          <td>Qwen-Image 2.1 Turbo，支持文生图与参考图条件生成（角色/服装参考、换装）。已走 OpenTV 后端节点链路端到端实测：带入参考图完成换装、保留人物面容与身材，零成本，成品落项目 <code>assets/images</code>。图片节点下拉选此模型、模式切到图生图即可。</td>
         </tr>
         <tr>
           <td>视频生成</td>
@@ -197,11 +203,37 @@
       <div class="row"><span class="lab">②</span>后端旧的图片工作流硬编码了 ComfyUI 节点 <code>MiniMaxH3ImageGenerate</code> + <code>SaveImage</code>，POST 到 <code>/prompt</code>；这个节点类名在 FreeVideo 节点清单里根本不存在，所以被输出验证拒绝。视频工作流会软探 <code>/object_info</code> 自适应节点名，图片工作流当时没做同样适配。</div>
       <div class="row"><span class="lab">③</span>FreeVideo 本地静态图并不走 ComfyUI 节点，而走它自己的私有 API：<code>GET /freevideo/image-gen</code> 取一次性 <code>X-FreeVideo-Image</code> token → <code>POST /freevideo/image-gen/generate</code> 提交 → <code>POST /freevideo/image-gen/status</code> 轮询 → <code>GET /view?filename=&amp;subfolder=&amp;type=input</code> 下载产物。本机 <code>minimax-h3-image</code>、<code>qwen-image-2.1-turbo</code> 两个图片模型均已就绪。</div>
       <h3 style="margin-top:12px">修复（后端 <code>server/providers/local-video.ts</code>）</h3>
-      <div class="row"><span class="lab">✓</span>本地引擎判定为 freevideo 时，图片生成改走新的私有协议客户端 <code>generateViaFreeVideoImage</code>：取 token → 上传参考图到 <code>freevideo-image-ref</code> 子目录 → 提交 generate → 轮询 status → 从 input 目录下载完成图。模型 id 自动去掉 <code>local/</code> 前缀映射到 FreeVideo 的 <code>minimax-h3-image</code>。</div>
+      <div class="row"><span class="lab">✓</span>本地引擎判定为 freevideo 时，图片生成改走新的私有协议客户端 <code>generateViaFreeVideoImage</code>：取 token → 上传参考图到 <code>freevideo-image-ref</code> 子目录 → 提交 generate → 轮询 status → 从 input 目录下载完成图。模型 id 自动去掉 <code>local/</code> 前缀，映射到 FreeVideo 对应的 <code>minimax-h3-image</code> / <code>qwen-image-2.1-turbo</code>。</div>
       <div class="row"><span class="lab">✓</span>裸 ComfyUI（comfyui 引擎）仍保留旧的标准节点工作流；sglang / tela / h3c / h3-ncnn 各走原有分支，未受影响。</div>
-      <div class="row"><span class="lab">✓</span>端到端实测通过：重启后端后在画布跑图片节点，文生图 2K 9:16（1536×2720）成功出图、零成本，成品落项目 <code>assets/images</code>；后端进度文本与 FreeVideo 轮询状态一一对应。服务端类型检查、离线测试、lint 基线均通过。</div>
+      <div class="row"><span class="lab">✓</span>端到端实测通过：重启后端后在画布跑图片节点，文生图 2K 9:16（1536×2720）成功出图、零成本；Qwen 模型带入参考图完成换装、保留人物面容身材。后端进度文本与 FreeVideo 轮询状态一一对应。服务端类型检查、离线测试（62 项全绿）、lint 基线均通过。</div>
       <div class="row"><span class="lab">⚠</span>排查中另发现一处配置漂移：本地出片渠道曾被改成 Tela 指向 <code>127.0.0.1:56001</code>、<code>engine=tela</code>，而 56001 未启动，后端按 Tela 连接直接 <code>fetch failed</code>。已在 <code>config.json</code> 改回 <code>127.0.0.1:8189</code>、<code>engine=freevideo</code>，原配置备份为 <code>config.json.bak-20261224</code>。</div>
-      <div class="row"><span class="lab">约束</span>本地 <code>minimax-h3-image</code> 当前只支持文生图，挂参考图会被校验拦下（<code>image_reference_model_conflict</code>）；参考图复刻/换装需要支持 i2i 的模型或云端图片渠道。另一台就绪的 <code>qwen-image-2.1-turbo</code> 暂未挂进 OpenTV 模型清单。</div>
+      <div class="row"><span class="lab">约束</span>能力边界：<code>minimax-h3-image</code> 仅支持文生图，挂参考图会被校验拦下（<code>image_reference_model_conflict</code>）；<code>qwen-image-2.1-turbo</code> 已挂进 OpenTV 清单，支持参考图条件生成与换装。</div>
+      <h3 style="margin-top:12px">FreeVideo 内置生图模型范围（源码层面）</h3>
+      <div class="row">FreeVideo 的图片 pipeline 按模型族硬编码，内置封闭为三款，<b>不能随意塞入外部 HuggingFace 生图模型</b>：</div>
+      <table style="margin-top:8px">
+        <thead><tr><th>模型 id</th><th>本机状态</th><th>参考图能力</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>minimax-h3-image</code></td><td>就绪</td><td>仅文生图</td><td>H3 图片模型；<code>compose</code> 动作被引擎拒绝，不能挂参考图。</td></tr>
+          <tr><td><code>qwen-image-2.1-turbo</code></td><td>就绪</td><td>支持参考图条件 / 换装</td><td>唯一可带参考图的本地图片模型；最多 4 张参考图，另支持局部 mask 编辑。已接入 OpenTV。</td></tr>
+          <tr><td><code>moss-image-sft</code></td><td>未就绪（需另下约 27GB）</td><td>不可用</td><td>MOSS 图片模型；与 H3 一样 <code>compose</code> 被拒绝，本机尚未下载权重。</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:8px">若要接清单外的生图模型，只能走另一路 ComfyUI（8188）裸工作流或云端图片渠道；FreeVideo 自身不开放自定义图片模型挂载。</div>
+      <h3 style="margin-top:12px">实测成品（点击缩略图打开原图）</h3>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-image-mxx7fc75-kt4x-1-6fba7d.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-image-mxx7fc75-kt4x-1-6fba7d.jpg" style="width:140px;border-radius:8px" alt="OpenTV 链路 Qwen 换装成品">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">OpenTV 后端链路 · Qwen i2i</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen-ref-smoke.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen-ref-smoke.jpg" style="width:140px;border-radius:8px" alt="直连引擎 Qwen 换装冒烟图">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">直连引擎 · Qwen 换装冒烟</div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -209,7 +241,7 @@
     <h2>五、待办清单</h2>
     <ul>
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
-      <li>出图链路已闭环：后端图片走 FreeVideo 私有协议，画布文生图 2K 实测成功、零成本。遗留：本地图片模型暂不支持参考图 i2i；如需换装/参考复刻，再评估挂接 <code>qwen-image-2.1-turbo</code> 或用云端图片渠道。</li>
+      <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
