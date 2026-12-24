@@ -220,6 +220,7 @@
         </tbody>
       </table>
       <div class="row" style="margin-top:8px">若要接清单外的生图模型，只能走另一路 ComfyUI（8188）裸工作流或云端图片渠道；FreeVideo 自身不开放自定义图片模型挂载。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">渠道结构</span>OpenTV 后端按渠道条目识别引擎（FreeVideo / 标准 ComfyUI / Tela / sglang / h3c 等），不是绑死 FreeVideo。配置里两条本地出片路已并存登记：<code>local-minimax-h3</code>（FreeVideo，8189，当前在用）与 <code>comfyui</code>（标准本机 ComfyUI，8188，已登记地址但引擎未启动）。平时用哪条由节点所选渠道/模型决定，两条可同时挂着、按需切换，无需改代码；但裸 ComfyUI 那条要出片，需先在那边装好对应工作流节点、模型与 ControlNet 权重，启动后才通。</div>
       <h3 style="margin-top:12px">实测成品（点击缩略图打开原图）</h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
         <div style="text-align:center">
