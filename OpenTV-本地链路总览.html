@@ -76,8 +76,8 @@
         <tr>
           <td>出图</td>
           <td><code>local/minimax-h3-image</code> · FreeVideo（8189）</td>
-          <td><span class="tag warn">协议已改 · 待重启实测</span></td>
-          <td>FreeVideo 引擎在线、图片模型就绪（<code>minimax-h3-image</code>、<code>qwen-image-2.1-turbo</code>）。早期后端把图片当成标准 ComfyUI 节点 <code>MiniMaxH3ImageGenerate</code> 提交到 <code>/prompt</code>，被 FreeVideo 拒绝（该节点不存在）。后端已改为走 FreeVideo 私有图片协议（见第六节）；需重启后端后在画布实测一张图。</td>
+          <td><span class="tag ok">已接通 · 实测出图</span></td>
+          <td>FreeVideo 引擎在线、图片模型就绪。已在画布节点端到端实测：文生图 2K 9:16（1536×2720）成功出图、零成本，成品落项目 <code>assets/images</code>。链路走 FreeVideo 私有图片协议（见第六节）。注意：本地该图片模型当前只支持文生图，不支持参考图图生图（i2i）。</td>
         </tr>
         <tr>
           <td>视频生成</td>
@@ -199,7 +199,9 @@
       <h3 style="margin-top:12px">修复（后端 <code>server/providers/local-video.ts</code>）</h3>
       <div class="row"><span class="lab">✓</span>本地引擎判定为 freevideo 时，图片生成改走新的私有协议客户端 <code>generateViaFreeVideoImage</code>：取 token → 上传参考图到 <code>freevideo-image-ref</code> 子目录 → 提交 generate → 轮询 status → 从 input 目录下载完成图。模型 id 自动去掉 <code>local/</code> 前缀映射到 FreeVideo 的 <code>minimax-h3-image</code>。</div>
       <div class="row"><span class="lab">✓</span>裸 ComfyUI（comfyui 引擎）仍保留旧的标准节点工作流；sglang / tela / h3c / h3-ncnn 各走原有分支，未受影响。</div>
-      <div class="row"><span class="lab">待验证</span>改动已通过服务端类型检查、离线测试与 lint 基线；需重启后端加载新代码后，在画布用一张图端到端实测。当前本地 35B 常驻占满显存，出图前由互斥守护让位。</div>
+      <div class="row"><span class="lab">✓</span>端到端实测通过：重启后端后在画布跑图片节点，文生图 2K 9:16（1536×2720）成功出图、零成本，成品落项目 <code>assets/images</code>；后端进度文本与 FreeVideo 轮询状态一一对应。服务端类型检查、离线测试、lint 基线均通过。</div>
+      <div class="row"><span class="lab">⚠</span>排查中另发现一处配置漂移：本地出片渠道曾被改成 Tela 指向 <code>127.0.0.1:56001</code>、<code>engine=tela</code>，而 56001 未启动，后端按 Tela 连接直接 <code>fetch failed</code>。已在 <code>config.json</code> 改回 <code>127.0.0.1:8189</code>、<code>engine=freevideo</code>，原配置备份为 <code>config.json.bak-20261224</code>。</div>
+      <div class="row"><span class="lab">约束</span>本地 <code>minimax-h3-image</code> 当前只支持文生图，挂参考图会被校验拦下（<code>image_reference_model_conflict</code>）；参考图复刻/换装需要支持 i2i 的模型或云端图片渠道。另一台就绪的 <code>qwen-image-2.1-turbo</code> 暂未挂进 OpenTV 模型清单。</div>
     </div>
   </section>
 
@@ -207,7 +209,7 @@
     <h2>五、待办清单</h2>
     <ul>
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
-      <li>出图实测（待重启后端）：图片链路已从 ComfyUI 节点改为 FreeVideo 私有协议；重启画布台后端后，在画布跑一张文生图/参考图生图，确认能下载到成品图。</li>
+      <li>出图链路已闭环：后端图片走 FreeVideo 私有协议，画布文生图 2K 实测成功、零成本。遗留：本地图片模型暂不支持参考图 i2i；如需换装/参考复刻，再评估挂接 <code>qwen-image-2.1-turbo</code> 或用云端图片渠道。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
