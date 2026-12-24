@@ -190,6 +190,7 @@
       <div class="row"><span class="lab">✓</span>两个引擎队列均为空、无在跑任务；让出待机引擎后，守护经连续 2 轮防抖判为离线，自动回拉 35B。</div>
       <div class="row"><span class="lab">✓</span>恢复结果：<code>8080 /v1/models</code> HTTP 200，模型 <code>qwen36-vl</code>（completion + multimodal）在线；短对话推理跑通（思考链 <code>reasoning_content</code> 正常产出）。大模型独占显存约 11.75G / 12G。</div>
       <div class="row"><span class="lab">✓</span><b>已修复回拉缺陷</b>：守护脚本接回空闲计时——引擎在线但空闲（队列无任务且显存水位低于阈值）持续 20 秒即回拉大脑，不必等引擎进程退出；只有队列有任务或显存冲高才让位。重启后台守护后生效，脚本备份 <code>gpu-dual-mode-guard.ps1.bak-20261224-161019</code>。</div>
+      <div class="row"><span class="lab">✓</span><b>已修复本地大脑读项目文件被拦</b>：对话报「read_canvas_file 执行失败 / 未收到最终总结」<b>不是上下文不够</b>（128K 上下文本次仅用 29K）。根因是后端读取白名单只放行 <code>assets/scripts/</code> 文本，把模型想读的 <code>project.json</code>、<code>canvases/*.canvas.json</code> 也拦了。已把读取白名单放宽到这三类项目文本/JSON，<b>写入白名单维持原样</b>；穿越与符号链接仍由路径校验拦截。typecheck、lint、21 条离线测试通过，真实项目读取实测通过。</div>
     </div>
     <div class="note" style="margin-top:14px">
       <b>当前状态与回拉规则（已按「出片时不对话、对话时不出片」落地）</b>

@@ -144,6 +144,23 @@ export async function canvasScriptPath(projectDir: string, relative: string) {
   return path.resolve(root, relative);
 }
 
+// 读取专用白名单：除 scripts 文本外，允许读取项目根的 project.json 与 canvases 画布文件。
+// 读取不写盘，放宽到这些项目文本/JSON 是安全的；穿越与符号链接仍由 checkProjectPath 拦截。
+const READABLE_REL = new RegExp(
+  /^assets\/scripts\/[^/]+\.(txt|md|json|srt)$/.source + '|' +
+  /^project\.json$/.source + '|' +
+  /^canvases\/[^/]+\.canvas\.json$/.source,
+  'i',
+);
+export async function canvasReadPath(projectDir: string, relative: string) {
+  if (!READABLE_REL.test(relative)) {
+    throw Error('Use project.json, canvases/*.canvas.json, or assets/scripts/*.txt|md|json|srt.');
+  }
+  const root = await canonicalProjectRoot(projectDir);
+  await checkProjectPath(root, relative);
+  return path.resolve(root, relative);
+}
+
 // Check each component so a linked ancestor or dangling symlink cannot
 // redirect a later read or write. The project root is already canonical.
 export async function checkProjectPath(root: string, relative: string) {
