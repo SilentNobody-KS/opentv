@@ -177,6 +177,39 @@
   </section>
 
   <section>
+    <h2>三·补、本地大模型被互斥压停排查（2026-12-24）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row">OpenTV 对话面板报「当前模型不可用，请选择其他模型」，本地 35B（8080）未监听、无 <code>llama-server</code> 进程；8188 / 8189 两个出片引擎待机在线。</div>
+      <h3 style="margin-top:12px">根因（已核对守护脚本与日志）</h3>
+      <div class="row"><span class="lab">①</span>互斥守护按「任一出片引擎在线 → 出片模式」处理：检测到本地大模型在跑就结束进程让位。出片时段这是设计内行为。</div>
+      <div class="row"><span class="lab">②</span>回拉条件只认「引擎离线」：脚本虽预留了 <code>IdleBeforeReloadSec=90</code>（空闲 90 秒回拉）参数，但空闲计时没接进回拉判定。因此引擎只是<b>待机在线、并没有出任务</b>（队列空、<code>忙=False</code> 持续七八分钟），大模型也一直回不来。</div>
+      <div class="row"><span class="lab">③</span>手动拉起会被再次杀掉：模型加载成功后，守护下一轮（≤15 秒）轮询到「引擎在线 + 大模型在跑」，即按让位分支结束进程（日志：<code>[让位] 停止本地大模型（1 个 llama-server 进程）</code>）。</div>
+      <h3 style="margin-top:12px">核实与处置</h3>
+      <div class="row"><span class="lab">✓</span>后端无定时保活：<code>ensureLocalEngineStarted</code> 只在提交出图/出片节点时探测拉起引擎，不发任务不会自动拉起，停引擎后不会形成拉锯。</div>
+      <div class="row"><span class="lab">✓</span>两个引擎队列均为空、无在跑任务；让出待机引擎后，守护经连续 2 轮防抖判为离线，自动回拉 35B。</div>
+      <div class="row"><span class="lab">✓</span>恢复结果：<code>8080 /v1/models</code> HTTP 200，模型 <code>qwen36-vl</code>（completion + multimodal）在线；短对话推理跑通（思考链 <code>reasoning_content</code> 正常产出）。大模型独占显存约 11.75G / 12G。</div>
+    </div>
+    <div class="note" style="margin-top:14px">
+      <b>当前状态与未决选项</b>
+      <div class="flow" style="margin-top:10px">
+        <div class="card">
+          <h3>现状（已恢复对话）</h3>
+          <p>本地大脑常驻；要出片时在画布提交节点，后端自动拉起对应引擎，守护检测到引擎在线后再让位大模型；出片结束、引擎离线后守护再回拉大脑。</p>
+        </div>
+        <div class="card">
+          <h3>未决：待机共存</h3>
+          <p>若要引擎待机空闲时也保留大模型共存，需改守护脚本接上空闲计时（仅真正出任务、显存冲高时才让位）。实测大模型全量加载约 7.5G，与待机引擎叠到约 11.7G，余量很紧，12G 卡有爆显存风险。</p>
+        </div>
+        <div class="card">
+          <h3>兜底：云端大脑</h3>
+          <p>出片渲染占满显存、本地大脑让位期间，要继续对话/调节点，可把 OpenTV 文本渠道临时切到云端 / dsh，等出片结束本地模型回拉。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -247,7 +280,7 @@
           <tr><td>6</td><td>离线自动拉起</td><td><span style="color:#7ee2a8">已落地·实测闭环</span>后端图片/视频提交前先探活 <code>/system_stats</code>；离线则经脚本管家 <code>8960 /api/action</code> 拉起对应条目（comfyui→<code>comfyui</code>，freevideo→<code>ui_freevideo</code>，notes 可 <code>butler=</code> 覆盖），轮询最多 150 秒等就绪；管家不可用/无映射/超时不阻断，交回原路径报离线错误。实测：停掉 8188（PID 35268）→ 管家发起启动 → 新进程就绪（PID 2012，v0.42.0）。</td></tr>
         </tbody>
       </table>
-      <div class="row" style="margin-top:8px"><span class="lab">显存协调（12G）</span>现有「显存双模式守护」已把两条出图路 <code>8189 / 8188</code> 都列入出图引擎：任一在线就自动卸载本地大模型让位，空闲 90 秒回拉，<b>不用再新做大模型↔出图互斥脚本</b>。守护只管大模型与出图引擎互斥，<b>不管 FreeVideo ↔ ComfyUI 两个出图引擎之间</b>；12G 下不要同时预载，实际一次只用一条渠道，要干净腾卡用显卡切换脚本。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">显存协调（12G）</span>现有「显存双模式守护」已把两条出图路 <code>8189 / 8188</code> 都列入出图引擎：任一在线就自动卸载本地大模型让位，引擎离线后再回拉（注：脚本预留的空闲 90 秒回拉尚未接入判定，见「三·补」），<b>不用再新做大模型↔出图互斥脚本</b>。守护只管大模型与出图引擎互斥，<b>不管 FreeVideo ↔ ComfyUI 两个出图引擎之间</b>；12G 下不要同时预载，实际一次只用一条渠道，要干净腾卡用显卡切换脚本。</div>
 
       <h3 style="margin-top:12px">裸 ComfyUI 8188 实测结果（2026-12-24）</h3>
       <table style="margin-top:8px">
@@ -468,7 +501,7 @@
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
-      <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。遗留边界：出片引擎真正渲染、预载视频模型占满显存时，守护会卸载本地大脑；此时要继续对话/调节点需切云端大脑，或等出片结束本地模型回拉；引擎空闲待机（在线未出片）显存够用，本地大脑可共存。</li>
+      <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。遗留边界：出片引擎真正渲染、预载视频模型占满显存时，守护会卸载本地大脑；此时要继续对话/调节点需切云端大脑，或等出片结束本地模型回拉。注意：引擎只是待机在线（未出片）时，当前守护仍会让位大模型，待机共存需改守护脚本，且 12G 显存余量偏紧。</li>
       <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>
