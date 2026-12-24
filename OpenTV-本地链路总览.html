@@ -357,6 +357,27 @@
         </div>
       </div>
 
+      <h3 style="margin-top:12px">OpenTV 接入状态（2026-12-24 · 已落地）</h3>
+      <div class="row"><span class="lab">后端已接通</span>8188 渠道模型清单新增条目 <code>local/realvisxl-openpose</code>（RealVisXL SDXL · OpenPose）；后端 <code>buildSdxlComfyImageWorkflow</code> 构造 SDXL 工作流，节点可在模型选择器切到该条目出片，单张约 15 秒、显存峰值约 9.1 G。代码已提交推送 <code>72809d7</code>。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">约束 ① 提示词需英文</span>SDXL 的 CLIP 只认英文，节点提示词填中文会导致服装 / 色彩跑偏（见下方中文对照图）。<b>走 SDXL 时提示词用英文撰写</b>；Qwen 2.1 编码器仍可吃中文。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">约束 ② 形象暂未绑定</span>SDXL 原生不多图参考，当前长相为模型新生成；要保人物长相需第二步叠本机现成 SDXL IPAdapter（plus vit-h / faceid-plusv2）。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">约束 ③ 腿姿仍卡骨架</span>遮挡后腿复刻依旧取决于检测侧骨架是否正确，SDXL 无法纠正错骨架。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">手动校骨架在哪做</span>现成拖点编辑器（DocKr）在 <b>8188 ComfyUI 网页</b>里；OpenTV 画布前端目前没有骨架拖点控件，现阶段做法是：在 ComfyUI 网页校好骨架 → 导出骨架图 → 作为节点姿态参考上传。要在 OpenTV 内直接拖点，需另做前端骨架编辑器（独立工程，未开工）。</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-994672.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-994672.png" style="width:140px;border-radius:8px" alt="中文提示词对照">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">OpenTV 链路 · 中文提示词（服装跑偏 / 多手）</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-3f9947.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-3f9947.png" style="width:140px;border-radius:8px" alt="英文提示词成品">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">OpenTV 链路 · 英文提示词（薄荷绿运动装到位）</div>
+        </div>
+      </div>
+
 
       <h3 style="margin-top:12px">本次落地改动</h3>
       <div class="row">后端 <code>server/providers/store.ts</code>：本地出图链路补传 <code>negativePrompt</code>（此前节点填的负面词到不了 8188 工作流）；节点画布写入优化后的正向提示词（五官 / 盘发 / 长袖拉链 / 紧身裤白鞋 / 姿势描述 / 纯白背景写实）与负面提示词（帽子、短袖、低胸、比例失调、畸形手脚、泳装等）。类型检查干净，后端已重启加载。</div>
