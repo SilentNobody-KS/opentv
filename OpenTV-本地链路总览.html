@@ -250,6 +250,36 @@
   </section>
 
   <section>
+    <h2>三·补三、画布节点渠道本地化（2026-12-24 · 已落地）</h2>
+    <div class="trace">
+      <h3>现象与根因</h3>
+      <div class="row"><span class="lab">①</span>画布上一批图片 / 视频节点气泡报「当前 OpenDesign 账号没有可用的视频模型」。这些节点挂在 AtlasCloud 渠道，而该渠道尚未配置密钥；前端在无 Key、节点又没存渠道标识时，把模型误当成 OpenDesign 账号模型去匹配，账号侧也无可用视频模型，于是弹出该文案。</div>
+      <div class="row"><span class="lab">②</span>历史产物仍在（节点已完成、远端 mp4/webp 已存），红字只是「模型不可用」的状态提示，不影响回看；只有重新生成时才会失败。与对话分流改动无关，是 AtlasCloud 缺 Key 的既有问题。</div>
+      <h3 style="margin-top:12px">处置（拍板不补 AtlasCloud Key，节点改走本地渠道）</h3>
+      <table>
+        <tr><th>原云端模型（AtlasCloud · 缺 Key）</th><th>改到本地模型</th><th>本地渠道</th><th>说明</th></tr>
+        <tr><td>openai/gpt-image-2.6-flare/text-to-image</td><td>local/qwen-image-2.1-turbo</td><td>local-minimax-h3</td><td>文生图 + 图生图编辑，可承接换装 / 移除人物 / 保留形象类图片节点</td></tr>
+        <tr><td>alibaba/happywan/image-to-video</td><td>local/minimax-h3-fl2va</td><td>local-minimax-h3</td><td>图生视频，mode 补 image-to-video</td></tr>
+        <tr><td>alibaba/happywan/reference-to-video</td><td>local/minimax-h3-ref2va</td><td>local-minimax-h3</td><td>参考图生视频，mode 保留 reference-to-video</td></tr>
+      </table>
+      <div class="flow" style="margin-top:14px">
+        <div class="card">
+          <h3>改动范围</h3>
+          <p>本项目 5 个画布（canvas-1 ~ 5）共 127 个节点：图片 78（→ Qwen 2.1 turbo）、视频 49（图生视频 27 → fl2va、参考生视频 22 → ref2va）。全项目其余两个项目无云端模型残留。</p>
+        </div>
+        <div class="card">
+          <h3>生效方式</h3>
+          <p>后端每次读盘、无内存缓存，改完<b>前端刷新画布即读到新模型</b>，无需重启后端；各画布已留备份 <code>.bak-20261224</code>。节点连线与历史产物不动。</p>
+        </div>
+        <div class="card">
+          <h3>待实测 / 遗留</h3>
+          <p>少量图片编辑（图生图）节点改到本地 Qwen 后，编辑能力尚未端到端实测，效果不符可再换姿态专用模型。AtlasCloud 密钥仍缺；后续要恢复云端 happywan / gpt-image，需补 Key 后在设置里填回。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
