@@ -303,30 +303,58 @@
         </div>
       </div>
 
-      <h3 style="margin-top:16px">双参考图「形象 + 动作姿态」复刻实测（2026-12-24）</h3>
-      <div class="row">需求：给一张人物形象参考图（长相 / 发型 / 穿搭）+ 一张动作参考图（姿势），让形象人物复刻动作图里的姿势。用本机 Qwen-Image 2.1 Turbo 直连引擎对照实测。</div>
-      <div class="row" style="margin-top:8px"><span class="lab">✓</span><b>形象保留可靠</b>：面容、盘发、薄荷绿拉链上衣、深灰紧身裤、白鞋都能从形象图保留下来。</div>
-      <div class="row"><span class="lab">◐</span><b>动作只能部分跟随，不是精确姿态复刻</b>：后腿抬起、手臂上举抓脚这类肢体姿态会迁移一部分；但跪地、反关节等高难度体式无法完全还原，成品往往仍沿用形象图的站立基础站姿。本地 Qwen 没有独立骨架 / ControlNet / OpenPose 通道，参考图走的是 VAE 外观与内容条件（ref-latent + vision token），两张异质图全靠 prompt 分工描述，做不到骨架级姿势锁定。</div>
-      <div class="row"><span class="lab">顺序</span><b>参考图顺序对跟随效果影响明显</b>：动作图放第一张、形象图放第二张时姿势跟随更好；形象图在前时模型倾向沿用形象图原本的姿势。实测对照见下方两张成品。</div>
-      <div class="row"><span class="lab">注意</span>OpenTV 图片节点的参考图顺序，按上游节点在<b>画布节点数组里的先后</b>排序（不是连线先后）；当前节点的形象节点排在动作节点前，因此后端传出顺序为「形象 → 动作」，姿势跟随偏弱。</div>
-      <div class="row" style="margin-top:8px"><span class="lab">接法</span>图片节点选 <code>qwen-image-2.1-turbo</code>、模式图生图，挂两张参考图，prompt 写明「第一张=动作姿态参考，第二张=人物形象参考」并描述具体肢体动作。要在 OpenTV 内复现「动作在前」，需让动作上游节点排在形象上游节点之前。</div>
+      <h3 style="margin-top:16px">双参考「形象 + 动作姿态」复刻实测（2026-12-24 更新 · 8188 控制网路线）</h3>
+      <div class="row">需求：形象参考图（长相 / 发型 / 穿搭）+ 动作参考图（姿势），让形象人物复刻动作。当前走裸 ComfyUI 8188：形象图 → 文本编码器 <code>images.image_1</code>；动作图 → <code>DWPreprocessor</code> 提骨架 → Fun ControlNet 补丁注入基座，<code>strength=1.0</code>。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">✓ 已改善（提示词 + 负面词见效）</span>新成品回到长袖拉链上衣、无帽子、深灰紧身裤白鞋，上半身双臂上举抱头方向跟随骨架；形象身份大体保留。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">✗ 仍未复刻：腿部姿势</span>成品双腿跪坐，动作图里后屈抬起、手抓脚的那条腿没有跟出来；脸相比形象参考略有变化。</div>
+
+      <h3 style="margin-top:12px">腿姿没复刻的根因（已导出骨架逐点核对）</h3>
+      <table style="margin-top:6px">
+        <thead><tr><th>环节</th><th>判定</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>骨架接线</td><td><span style="color:#7ee2a8">正确</span></td><td>形象图 → <code>image_1</code>；姿态图 → DWPreprocessor → 控制网；渠道绑的是 <code>local-comfyui-8188</code>，无绑错。</td></tr>
+          <tr><td>直接原因：骨架漏腿</td><td><span style="color:#f0a33a">DWPose 漏检 / 错位</span></td><td>动作图是「跪姿抓后脚」，后屈腿与身体、手臂互相遮挡交叠；抬起那条腿的膝 / 踝关键点被漏检或错位。导出的骨架叠加图里腿部关键点全塌在地面三角，没有向上抬起的腿——控制网拿这张半残骨架做条件，自然照出跪坐腿。</td></tr>
+          <tr><td>上半身为何准</td><td><span style="color:#7ee2a8">遮挡少</span></td><td>手臂外露、无交叠，关键点检测完整，所以上半身方向跟得上。</td></tr>
+          <tr><td>叠加因素</td><td><span style="color:#f0a33a">模型能力边界</span></td><td>本机是 int8 量化控制网补丁，对少见大动作跟随力度有限；形象参考图的站姿构图也会拉偏下半身。</td></tr>
+          <tr><td>提示词能补什么</td><td><span style="color:#f0a33a">补不回漏掉的关节点</span></td><td>提示词 / 负面词只能约束服装、发型、身材比例；骨架里缺失的膝关节、踝关节，文字描述无法还原。</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="margin-top:12px">改善建议（按性价比从高到低）</h3>
+      <div class="row"><span class="lab">① 首选 · 换动作参考图</span>换一张腿部轮廓清楚、不抓脚、双腿不交叠遮挡的姿势图（抬起腿与身体分离、双腿可见）。DWPose 能抠全关键点后，复刻率会明显提高；这是当前最有效的一步。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">② 检测侧微调</span>后端 DW 预处理 <code>resolution</code> 可由默认 512 提到 1024，对小肢体略有帮助，但救不了完全漏检的腿。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">③ 能力上限</span>复杂舞姿要硬锁，本地这套 Qwen2.1 int8 控制网有上限；更强需专门的人像姿态模型，或云端支持姿态参考的图片渠道。</div>
+
+      <h3 style="margin-top:12px">本次落地改动</h3>
+      <div class="row">后端 <code>server/providers/store.ts</code>：本地出图链路补传 <code>negativePrompt</code>（此前节点填的负面词到不了 8188 工作流）；节点画布写入优化后的正向提示词（五官 / 盘发 / 长袖拉链 / 紧身裤白鞋 / 姿势描述 / 纯白背景写实）与负面提示词（帽子、短袖、低胸、比例失调、畸形手脚、泳装等）。类型检查干净，后端已重启加载。</div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
         <div style="text-align:center">
-          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-76787b.jpg">
-            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-76787b.jpg" style="width:140px;border-radius:8px" alt="形象在前，动作未跟随">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-638acd.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-638acd.png" style="width:140px;border-radius:8px" alt="本次优化后成品">
           </a>
-          <div style="font-size:12px;opacity:.7;margin-top:4px">形象在前 · 站姿，动作未借到</div>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">本次优化后成品 · 长袖/帽子已修正，腿仍跪坐</div>
         </div>
         <div style="text-align:center">
-          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/pose-follow-test.jpg">
-            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/pose-follow-test.jpg" style="width:140px;border-radius:8px" alt="动作在前，姿态部分跟随">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-skeleton-check.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-skeleton-check.png" style="width:140px;border-radius:8px" alt="姿态图抽出的骨架叠加图">
           </a>
-          <div style="font-size:12px;opacity:.7;margin-top:4px">动作在前 · 后腿抬起 / 手臂上举，部分跟随</div>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">姿态图 DWPose 骨架 · 腿部关键点塌在地面三角</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/薄荷绿运动装优雅写真-6f3b16.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/薄荷绿运动装优雅写真-6f3b16.png" style="width:140px;border-radius:8px" alt="形象参考图">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">形象参考 · 长相 / 穿搭</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/1775093113157-1xagoxma-1-480-c42773.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/1775093113157-1xagoxma-1-480-c42773.jpg" style="width:140px;border-radius:8px" alt="姿态参考图">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">姿态参考 · 跪姿抓后脚（遮挡交叠难例）</div>
         </div>
       </div>
-      <div class="row" style="margin-top:8px">若需要<b>逐帧级、骨架一致的精确姿态复刻</b>，本地 FreeVideo 这三款内置模型给不了；需要带 OpenPose / ControlNet 姿态控制的 ComfyUI 裸工作流，或云端支持姿态参考的图片模型渠道。</div>
 
-      <h3 style="margin-top:16px">能否给 Qwen 加装独立骨架 / OpenPose / ControlNet 通道（2026-12-24 核实）</h3>
+      <h3 style="margin-top:16px">能否给 Qwen 加装独立骨架 / OpenPose / ControlNet 通道（历史调研 · 结论二已在 8188 落地）</h3>
       <div class="row"><span class="lab">结论一</span><b>在 FreeVideo 这个封装内部加装：不可行。</b>Qwen 的 pipeline、worker、service 三层封闭，提交参数只有扁平参考图、局部 mask、LoRA，没有 ControlNet / 骨架 / 姿态条件图的输入口，也没有可挂载的控制层；引擎里唯一的关键点检测（背面判断）只用来判断人物正反面，检测结果不回喂生成。改它等于改引擎源码，且模型分支本身没接控制层。</div>
       <div class="row" style="margin-top:8px"><span class="lab">结论二</span><b>Qwen-Image 模型本身在裸 ComfyUI 里可以配姿态控制，只是 FreeVideo 用不上。</b>生态现成方案：</div>
       <table style="margin-top:8px">
@@ -338,6 +366,7 @@
       </table>
       <div class="row" style="margin-top:8px">骨架提取走 <code>comfyui_controlnet_aux</code> 的 DWpose / OpenPose 节点，把动作图转成骨架线稿，再作为控制条件喂给上面的控制层；形象一致性仍由 Qwen 参考图 / 参考生图保留。</div>
       <div class="row" style="margin-top:8px"><span class="lab">本机现成度</span>主 ComfyUI 核心 git 日期 <code>2026-08-11</code>，早于 2.1 FunControl 合并日期，<b>需先升级核心</b>；已有 <code>qwen_image_edit_2509/2511</code> 主模型、<code>qwen_image_vae</code>、VLM encoder / t5 / clip；<code>comfyui_controlnet_aux</code>、<code>ComfyUI-Advanced-ControlNet</code> 节点已装；<b>缺 Qwen 姿态控制权重</b>（需另下），也没有 controlnet 模型目录。注意本机主模型是 Edit 版，需核对与 2.1 控制分支的基座是否匹配。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">复核更正（2026-12-24 晚）</span>上述缺口已在 <code>D:\ComfyUI\ComfyUI-H3-V30</code> 补齐并跑通：2.1 GGUF 基座、qwen3vl 编码器、VAE、Fun ControlNet int8 补丁、DWPose 骨架权重就位，后端工作流与离线拉起已落地；现存限制是 int8 控制网对复杂遮挡姿态的跟随精度（见上节实测），不是缺组件。</div>
       <div class="row" style="margin-top:10px"><span class="lab">备选</span>按「现成度 / 成本」从高到低：</div>
       <table style="margin-top:6px">
         <thead><tr><th>方案</th><th>姿态精度</th><th>本地成本 / 说明</th></tr></thead>

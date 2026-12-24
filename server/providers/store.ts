@@ -3017,6 +3017,7 @@ export class ProviderService {
         notes: provider.notes,
         model: model.id,
         prompt: req.prompt,
+        negativePrompt: req.negativePrompt,
         aspectRatio: req.aspectRatio,
         resolution: req.resolution, referenceImages: req.referenceImages,
         signal: req.signal,
