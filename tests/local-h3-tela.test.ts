@@ -191,7 +191,7 @@ describe('Local MiniMax H3 BYO Tela Server Suite', () => {
     assert.equal(authTest.ok, true);
     assert.match(authTest.message, /v0\.5\.24/);
     assert.match(authTest.message, /RTX 4090/);
-    assert.equal(authTest.modelCount, 3);
+    assert.equal(authTest.modelCount, 4);
 
     const progressLog: string[] = [];
     const videoRes = await generateLocalVideo({

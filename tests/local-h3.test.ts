@@ -863,7 +863,7 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     };
 
     const models = listLocalVideoModels(provider);
-    assert.equal(models.length, 3);
+    assert.equal(models.length, 4);
     for (const m of models) {
       assert.equal(m.priceUsd, 0);
       assert.equal(m.priceLabel, 'Local · Free');
@@ -874,10 +874,14 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     const fl2va = models.find((m) => m.id === 'local/minimax-h3-fl2va');
     const ref2va = models.find((m) => m.id === 'local/minimax-h3-ref2va');
     const img = models.find((m) => m.id === 'local/minimax-h3-image');
+    const qwen = models.find((m) => m.id === 'local/qwen-image-2.1-turbo');
     assert.ok(fl2va?.supportsAudioOutput && fl2va?.supportsFirstLastFrame);
     assert.ok(fl2va?.aliases?.includes('local-h3'));
     assert.ok(ref2va?.supportsReferenceImages && ref2va?.supportsAudioOutput);
     assert.equal(img?.modality, 'image');
+    assert.equal(qwen?.modality, 'image');
+    assert.ok(qwen?.supportsReferenceImages);
+    assert.ok(qwen?.supportedModes?.includes('image-to-image'));
 
     assert.equal(detectLocalVideoEngine({ baseUrl: 'http://127.0.0.1:8188', notes: 'engine=freevideo' }), 'freevideo');
     assert.equal(detectLocalVideoEngine({ baseUrl: 'http://127.0.0.1:8188', notes: 'engine=comfyui' }), 'comfyui');
@@ -991,7 +995,7 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
     const testRes = await testLocalVideoConnection(provider);
     assert.equal(testRes.ok, true);
     assert.ok(testRes.message.includes('FreeVideo'));
-    assert.equal(testRes.modelCount, 3);
+    assert.equal(testRes.modelCount, 4);
 
     const progressMsgs: string[] = [];
     const genRes = await generateLocalVideo({

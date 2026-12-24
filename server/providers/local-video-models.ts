@@ -75,13 +75,30 @@ export function buildLocalVideoModels(
       categories: ['TEXT-TO-IMAGE', 'LOCAL'],
       description: isTela
         ? 'Locally hosted still image generation & reference editing via your BYO Tela server. $0 cloud cost.'
-        : 'Locally hosted MiniMax H3 still image generation. $0 cloud cost.',
+        : 'Locally hosted MiniMax H3 still image generation (text-to-image only). $0 cloud cost.',
       costTier: 'budget-10x',
       priceUsd: 0,
       priceUnit: 'image',
       priceLabel: 'Local · Free',
       supportedModes: isTela ? ['text-to-image', 'image-to-image'] : ['text-to-image'],
       aliases: ['local-h3-image', 'local/h3-image'],
+    },
+    {
+      id: 'local/qwen-image-2.1-turbo',
+      name: 'Qwen-Image 2.1 Turbo Local',
+      displayName: 'Qwen Image 2.1 · Local Free',
+      providerId,
+      providerKind: 'local-video',
+      modality: 'image',
+      categories: ['TEXT-TO-IMAGE', 'IMAGE-TO-IMAGE', 'LOCAL'],
+      description: 'Locally hosted Qwen-Image 2.1 Turbo still image generation with reference-image conditioning (character/clothing reference and editing). $0 cloud cost.',
+      costTier: 'budget-10x',
+      priceUsd: 0,
+      priceUnit: 'image',
+      priceLabel: 'Local · Free',
+      supportedModes: ['text-to-image', 'image-to-image'],
+      supportsReferenceImages: true,
+      aliases: ['local-qwen-image', 'local/qwen-image-2.1-turbo'],
     },
   ];
 
