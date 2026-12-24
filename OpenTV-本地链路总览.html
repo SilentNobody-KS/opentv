@@ -255,12 +255,26 @@
         <tbody>
           <tr><td>基座文生图（t2i）</td><td><span style="color:#7ee2a8">跑通</span></td><td><code>UnetLoaderGGUF</code> 挂 <code>qwen-image-2.1-UC-Q6_K.gguf</code> + <code>qwen3vl_8b_bf16</code> 编码器（type=<code>qwen_image</code>）+ 2.1 VAE，768×768 单次约 35 秒出图，人物五官肢体正常、非灰图噪点。产物 <code>output/qwen21-t2i-smoke_00001_.png</code>。</td></tr>
           <tr><td>控制网 + 骨架链路</td><td><span style="color:#7ee2a8">跑通</span></td><td><code>LoadImage → DWPreprocessor</code> 提取全身骨架（body/face/hand 关键点 JSON 正常输出）→ <code>ModelPatchLoader</code> 挂 int8 控制网补丁 → <code>QwenImageDiffsynthControlnet</code> 注入基座 → KSampler，任务 <code>success</code> 无报错。产物 <code>output/qwen21-pose-ctrl_00001_.png</code>。</td></tr>
-          <tr><td>姿势跟随精度</td><td><span style="color:#f0a33a">待 GUI 目检</span></td><td>链路与控制层已打通；骨架→姿势的贴合程度需在 ComfyUI 界面放大目检。复测建议换穿着完整的姿态参考图，避免暴露向素材。</td></tr>
-          <tr><td>形象保留</td><td><span style="color:#f0a33a">尚未接入</span></td><td>本次控制网实测只喂了骨架条件，人物长相/穿搭由 prompt 描述；要保形象还需把形象参考图接进 2.1 文本节点的 <code>images</code> 条件（或 IPAdapter），再做双参考对照。</td></tr>
+          <tr><td>姿势跟随精度</td><td><span style="color:#f0a33a">待合规素材目检</span></td><td>链路与控制层已打通；骨架→姿势的贴合程度需放大目检。本机 input 目录现有真人参考图多为暴露向健身写真，不适合继续喂入复测链路做成品对照，需另备穿着完整、单人、姿态清晰的动作参考图后再复测。</td></tr>
+          <tr><td>形象保留</td><td><span style="color:#f0a33a">尚未接入</span></td><td>本次控制网实测只喂了骨架条件，人物长相/穿搭由 prompt 描述；要保形象还需把形象参考图接进 2.1 文本节点的 <code>images.image_1</code> 条件（源码已核实：Autogrow 参考图，API 键 <code>images.image_1=[节点,0]</code>，VAE 编为 ref_latent 注入条件），再做双参考对照。</td></tr>
           <tr><td>显存峰值</td><td><span style="color:#f0a33a">偏紧</span></td><td>跑完后常驻约 10.2G / 12G，空闲约 1.8G；lowvram 模式可跑，20B 基座 + 8B 编码器 + int8 控制网叠加，峰值贴近上限，不要同时再开 FreeVideo 或本地大模型。</td></tr>
         </tbody>
       </table>
       <div class="row" style="margin-top:8px"><span class="lab">工作流节点链</span><code>UnetLoaderGGUF</code> → 基座 MODEL；<code>CLIPLoader(qwen3vl_8b_bf16, qwen_image)</code> → <code>TextEncodeQwenImage21</code>；<code>ModelPatchLoader</code>（控制网补丁，models/model_patches）→ <code>QwenImageDiffsynthControlnet(model, model_patch, vae, 骨架图, strength=1.0)</code> → <code>KSampler(euler / simple / 20 步 / cfg 1.0)</code> → <code>VAEDecode</code> → <code>SaveImage</code>。骨架由 <code>DWPreprocessor</code>（yolox_l.onnx + dw-ll_ucoco_384.onnx）从动作参考图提取。</div>
+
+      <h3 style="margin-top:12px">旧 ControlNet 权重清理对照（2026-12-24 盘点）</h3>
+      <div class="row" style="margin-top:6px"><span class="lab">先说明</span>Qwen-Image 2.1 的姿态控制<b>不进 <code>models/controlnet</code> 目录</b>，用的是 <code>models/model_patches</code> 下的 Fun ControlNet 补丁（已下载）。下面这些全是老 SD1.5 / SDXL / Wan 系列控制网，Qwen 2.1 用不上；但它们各有配套基座仍在本机，<b>不能只删控制网留基座</b>，要连同对应老基座一起确认弃用后再清。</div>
+      <table style="margin-top:6px">
+        <thead><tr><th>controlnet 文件（models/controlnet）</th><th>体积</th><th>配套基座（本机现存）</th><th>能否清</th></tr></thead>
+        <tbody>
+          <tr><td><code>control_v11f1p_sd15_depth_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点：majicMIX 麦橘写实 v7、AWPainting v1.2</td><td>SD1.5 系列整体不用了，才可连同基座一起清</td></tr>
+          <tr><td><code>control_v11p_sd15_inpaint_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点（同上）</td><td>同上</td></tr>
+          <tr><td><code>control_v11p_sd15_openpose_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点（同上）</td><td>同上</td></tr>
+          <tr><td><code>controlnet-openpose-sdxl.safetensors</code></td><td>2,386 MB</td><td>SDXL 检查点：RealVisXL_V5.0_fp16</td><td>SDXL 不用了，连同 RealVisXL 一起清</td></tr>
+          <tr><td><code>Wan\Wan21_Uni3C_controlnet_fp16.safetensors</code></td><td>1,905 MB</td><td>Wan2.1-I2V-14B-480P_fp8</td><td>Wan2.1 视频路不用了，连同基座一起清</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:6px"><span class="lab">清理方式</span>确认某个老系列弃用后，先把控制网 + 基座一起挪到回收目录（不物理删除），留观察期；<code>sdpose_wholebody_fp16.safetensors</code> 虽在 checkpoints 目录但属全身姿态检测模型，清理前单独核对。</div>
       <h3 style="margin-top:12px">实测成品（点击缩略图打开原图）</h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
         <div style="text-align:center">
