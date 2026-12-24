@@ -282,6 +282,20 @@
           <tr><td>⑤ 维持本地 Qwen 双参考 + 顺序 / 提示词优化</td><td>部分跟随</td><td>零成本，接受非精确复刻；动作图放前、形象图放后，prompt 写明分工。</td></tr>
         </tbody>
       </table>
+
+      <h3 style="margin-top:16px">改 FreeVideo 源码接入姿态控制：授权可行，但封装内改不划算（2026-12-24 核实）</h3>
+      <div class="row"><span class="lab">授权</span><b>可以改。</b>引擎封装 <code>freevideo-engine</code> 自带 LICENSE，<b>Apache-2.0</b>（Copyright 2026 FreeVideo contributors），源码是明文 .py；上游仓库 <code>github.com/FlashML-org/FreeVideo</code>。本机 ComfyUI 本体 GPL v3；模型权重另走 MiniMax / 阿里各自许可。自用本地修改无约束，再分发需保留许可声明。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">技术</span><b>理论上能改，但不是改几行参数，要在自研推理栈里复刻整套控制层：</b></div>
+      <table style="margin-top:6px">
+        <thead><tr><th>约束</th><th>现状</th><th>含义</th></tr></thead>
+        <tbody>
+          <tr><td>自研精简推理栈</td><td>Qwen DiT forward 是纯基座 block 循环（<code>qwen_dit.py</code>），无任何控制层注入点；权重是逐张量严格对齐 Comfy 原始文件的自研加载器（<code>qwen_weights.py</code>）。</td><td>要自己写 control block 模块（16 块 VACE 式 control_img_in + control_blocks + after_proj skip）、按层把 control skip 加回基座 block、控制图 VAE 编码、新分支权重加载、API/worker/预处理管线——等于把 ComfyUI 官方 PR #16519 补丁在自研栈复刻一遍。</td></tr>
+          <tr><td>基座版本不匹配</td><td>当前是 <code>qwen-image-2.1-turbo</code>（8 步蒸馏）；官方 Fun ControlNet 配基座版 Qwen-Image 2.1。</td><td>控制分支能否挂 turbo 蒸馏基座未经验证，大概率要另下非蒸馏基座权重。</td></tr>
+          <tr><td>无本地源码版本管理</td><td>引擎目录是 launcher 按时间戳解压的快照（<code>launcher/source/</code> 下 4 个版本目录），本机无 .git。</td><td>改动在引擎更新/重装后会被覆盖，需从上游 clone 一份做补丁并备份，不能直接在快照上裸改。</td></tr>
+          <tr><td>显存</td><td>12GB（RTX 4070）。</td><td>20B 基座 + 控制分支 + 控制图 VAE 编码叠加，峰值压力高于现在的 turbo 直出。</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:8px"><span class="lab">判断</span>同一份开源代码，<b>在裸 ComfyUI 里接官方 ControlNet 远划算于在 FreeVideo 封装里手搓控制层</b>：核心已原生支持 PR #16519、有现成节点与工作流、控制权重一键下载，不用自己复刻 DiT 注入。FreeVideo 这层封装反而把 ComfyUI 的开放能力收窄成了三款封闭模型。若一定要在 FreeVideo 源码上做，建议先从上游 GitHub clone 一份独立副本，在副本上验证「非蒸馏 2.1 基座 + 控制分支」兼容性，再谈移植。</div>
     </div>
   </section>
 
@@ -291,7 +305,7 @@
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
-      <li>本地姿态控制工作流（可选）：FreeVideo 封装内无法加装 ControlNet/OpenPose；要本地骨架级复刻，需在裸 ComfyUI 升级核心到 ≥ 2026-09-28（PR #16519），下 Qwen-Image 2.1 Fun ControlNet Union（约 7.5GB，含 Pose），用 DWpose 提取动作骨架后搭工作流；本机已装预处理节点与 Qwen 主模型/VAE，缺控制权重。</li>
+      <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI 升级核心到 ≥ 2026-09-28（PR #16519），下 Qwen-Image 2.1 Fun ControlNet Union（约 7.5GB，含 Pose），用 DWpose 提取动作骨架后搭工作流；本机已装预处理节点与 Qwen 主模型/VAE，缺控制权重。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
