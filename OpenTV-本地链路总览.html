@@ -322,8 +322,21 @@
 
       <h3 style="margin-top:12px">改善建议（按性价比从高到低）</h3>
       <div class="row"><span class="lab">① 首选 · 换动作参考图</span>换一张腿部轮廓清楚、不抓脚、双腿不交叠遮挡的姿势图（抬起腿与身体分离、双腿可见）。DWPose 能抠全关键点后，复刻率会明显提高；这是当前最有效的一步。</div>
-      <div class="row" style="margin-top:6px"><span class="lab">② 检测侧微调</span>后端 DW 预处理 <code>resolution</code> 可由默认 512 提到 1024，对小肢体略有帮助，但救不了完全漏检的腿。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">② 检测侧调参（已实测·无效）</span>把 DW 检测器由 onnx 换成 torchscript、<code>resolution</code> 512→1024 重提骨架，腿部错位依旧。<b>不是档位/分辨率问题</b>，是 DWPose 对交叠遮挡腿的固有短板；本机 SDPose / SCAIL-Pose 等其余姿态包只有代码、缺权重与 mmpose 环境，开箱不可用。</div>
       <div class="row" style="margin-top:6px"><span class="lab">③ 能力上限</span>复杂舞姿要硬锁，本地这套 Qwen2.1 int8 控制网有上限；更强需专门的人像姿态模型，或云端支持姿态参考的图片渠道。</div>
+
+      <h3 style="margin-top:12px">高难度动作攻坚方案（待选 · 2026-12-24）</h3>
+      <table style="margin-top:6px">
+        <thead><tr><th>路径</th><th>做法</th><th>本地成本</th><th>姿态精度</th><th>状态 / 代价</th></tr></thead>
+        <tbody>
+          <tr><td>A 人工校正骨架</td><td>网页提骨架后用已装 OpenPose 编辑器把错位/漏检腿点拖到正确位置，导出修正骨架图；后端改用固定骨架图，不再自动抠</td><td>免费</td><td>高（骨架准了才锁得住）</td><td>待打通后端固定骨架图链路；每张高难度动作图人工校一次点</td></tr>
+          <tr><td>B 叠加深度/线稿条件</td><td>骨架之外再加一路深度图或线稿补腿部空间关系（遮挡腿在深度里更连续）</td><td>免费，先核实能否接第二路条件</td><td>中，辅助</td><td>需改后端工作流，看 union 补丁是否支持多条件</td></tr>
+          <tr><td>C 换更强基座 + 专用姿态控制网</td><td>SDXL / Flux + 强 OpenPose ControlNet 锁姿态；Qwen2.1 int8 本身跟随弱</td><td>需下大权重</td><td>高</td><td>12G 显存偏紧，可能需量化</td></tr>
+          <tr><td>D 云端姿态参考生图</td><td>即梦 / Seedream / 可灵图片的姿态参考</td><td>零本地部署</td><td>看平台</td><td>按次计费</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:6px"><span class="lab">前置验证</span>走 A 前应先在本机 Qwen 控制网上验证「骨架校准 → 出图腿姿随之变准」这一因果链成立；若骨架正确后出图仍跪坐，瓶颈在控制网/基座，应转 C 或 D。</div>
+
 
       <h3 style="margin-top:12px">本次落地改动</h3>
       <div class="row">后端 <code>server/providers/store.ts</code>：本地出图链路补传 <code>negativePrompt</code>（此前节点填的负面词到不了 8188 工作流）；节点画布写入优化后的正向提示词（五官 / 盘发 / 长袖拉链 / 紧身裤白鞋 / 姿势描述 / 纯白背景写实）与负面提示词（帽子、短袖、低胸、比例失调、畸形手脚、泳装等）。类型检查干净，后端已重启加载。</div>
@@ -339,6 +352,12 @@
             <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-skeleton-check.png" style="width:140px;border-radius:8px" alt="姿态图抽出的骨架叠加图">
           </a>
           <div style="font-size:12px;opacity:.7;margin-top:4px">姿态图 DWPose 骨架 · 腿部关键点塌在地面三角</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-skeleton-b-ts1024.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-skeleton-b-ts1024.png" style="width:140px;border-radius:8px" alt="torchscript 1024 分辨率重提骨架">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">torchscript · 1024 重提 · 腿仍错位（调参无效）</div>
         </div>
         <div style="text-align:center">
           <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/薄荷绿运动装优雅写真-6f3b16.png">
