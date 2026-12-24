@@ -29,7 +29,7 @@ interface ProviderModel {
 export const ROUTES: { judge: ProviderModel; light: ProviderModel; heavy: ProviderModel } = {
   judge: { providerId: 'openai-compatible', model: 'claude-haiku-5-5' },
   light: { providerId: 'local-locmodel', model: 'qwen36-vl' },
-  heavy: { providerId: 'openai-compatible', model: 'deepseek-v4.1-flash' },
+  heavy: { providerId: 'deepseek', model: 'deepseek-flash' },
 };
 
 /**

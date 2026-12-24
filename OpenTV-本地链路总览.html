@@ -222,7 +222,7 @@
         <tr><th>角色</th><th>走哪条渠道</th><th>模型</th><th>说明</th></tr>
         <tr><td>裁判（只判轻重，不答用户）</td><td>本地聚合网关</td><td>Haiku-5-5</td><td>短二分类 JSON 输出；调用失败或解析不出档位，一律回轻档（保守）</td></tr>
         <tr><td>轻 / 中档任务</td><td>本地千问大脑</td><td>qwen36-vl</td><td>本地执行，优先省云端额度与显存</td></tr>
-        <tr><td>重档任务</td><td>本地聚合网关</td><td>DeepSeek-v4.1-flash</td><td>大画布梳理、剧本/分镜创作、批量铺节点、执行出片、复杂多步规划、写长工程文件</td></tr>
+        <tr><td>重档任务</td><td>官方 DeepSeek 直连</td><td>deepseek-flash</td><td>大画布梳理、剧本/分镜创作、批量铺节点、执行出片、复杂多步规划、写长工程文件；更强的 deepseek-v4-pro 可按需切换</td></tr>
       </table>
       <div class="flow" style="margin-top:14px">
         <div class="card">
@@ -245,7 +245,7 @@
       <div class="row"><span class="lab">·</span>前端下拉选的大脑、对话里 <code>@模型</code> 提及、手动切换渠道一律优先，后端分流只在「留在本地默认」时接管。</div>
       <div class="row"><span class="lab">·</span>本地轻档调用失败（不可达 / 凭据 / 报错）时，本轮自动切到云端重档渠道重试一次；云端再失败才整单报错。</div>
       <div class="row"><span class="lab">·</span>新增后端分流模块 <code>server/agents/model-router.ts</code>（规则初判、裁判档位解析、渠道路由，纯函数）；接入点在 <code>server/agents/runtime.ts</code>；配套离线单测 <code>tests/agents/model-router.test.ts</code>。</div>
-      <div class="row"><span class="lab">·</span>校验：后端类型检查、lint、分流单测与既有智能体测试通过；后端已重启生效。云端 DeepSeek 备用渠道（atlascloud）密钥暂缺，留待后补。</div>
+      <div class="row"><span class="lab">·</span>校验：后端类型检查、lint、分流单测与既有智能体测试通过；后端已重启生效。重档已接官方 DeepSeek（deepseek-flash，目录与回包实测通过）；AtlasCloud 备用渠道密钥仍缺，留待后补。</div>
     </div>
   </section>
 
