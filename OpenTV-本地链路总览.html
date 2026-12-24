@@ -258,6 +258,30 @@
         </div>
       </div>
       <div class="row" style="margin-top:8px">若需要<b>逐帧级、骨架一致的精确姿态复刻</b>，本地 FreeVideo 这三款内置模型给不了；需要带 OpenPose / ControlNet 姿态控制的 ComfyUI 裸工作流，或云端支持姿态参考的图片模型渠道。</div>
+
+      <h3 style="margin-top:16px">能否给 Qwen 加装独立骨架 / OpenPose / ControlNet 通道（2026-12-24 核实）</h3>
+      <div class="row"><span class="lab">结论一</span><b>在 FreeVideo 这个封装内部加装：不可行。</b>Qwen 的 pipeline、worker、service 三层封闭，提交参数只有扁平参考图、局部 mask、LoRA，没有 ControlNet / 骨架 / 姿态条件图的输入口，也没有可挂载的控制层；引擎里唯一的关键点检测（背面判断）只用来判断人物正反面，检测结果不回喂生成。改它等于改引擎源码，且模型分支本身没接控制层。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">结论二</span><b>Qwen-Image 模型本身在裸 ComfyUI 里可以配姿态控制，只是 FreeVideo 用不上。</b>生态现成方案：</div>
+      <table style="margin-top:8px">
+        <thead><tr><th>基座</th><th>控制方案</th><th>姿态支持</th><th>备注</th></tr></thead>
+        <tbody>
+          <tr><td>Qwen-Image 2.1</td><td>Fun ControlNet Union（阿里 PAI，控制分支约 7.5GB）</td><td>Canny / Depth / HED / Lineart / MLSD / <b>Pose</b> / Scribble / Grayscale + Inpaint</td><td>ComfyUI 核心需 ≥ 2026-09-28（PR #16519）；控制分支叠在冻结基座之上，不替换主模型。</td></tr>
+          <tr><td>老款 Qwen-Image</td><td>DiffSynth Control-Union LoRA / InstantX ControlNet Union</td><td>含 Pose / OpenPose 等结构控制</td><td>LoRA 放 <code>models/loras</code>，InstantX 版放 <code>models/controlnet</code>；骨架用预处理节点提取。</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:8px">骨架提取走 <code>comfyui_controlnet_aux</code> 的 DWpose / OpenPose 节点，把动作图转成骨架线稿，再作为控制条件喂给上面的控制层；形象一致性仍由 Qwen 参考图 / 参考生图保留。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">本机现成度</span>主 ComfyUI 核心 git 日期 <code>2026-08-11</code>，早于 2.1 FunControl 合并日期，<b>需先升级核心</b>；已有 <code>qwen_image_edit_2509/2511</code> 主模型、<code>qwen_image_vae</code>、VLM encoder / t5 / clip；<code>comfyui_controlnet_aux</code>、<code>ComfyUI-Advanced-ControlNet</code> 节点已装；<b>缺 Qwen 姿态控制权重</b>（需另下），也没有 controlnet 模型目录。注意本机主模型是 Edit 版，需核对与 2.1 控制分支的基座是否匹配。</div>
+      <div class="row" style="margin-top:10px"><span class="lab">备选</span>按「现成度 / 成本」从高到低：</div>
+      <table style="margin-top:6px">
+        <thead><tr><th>方案</th><th>姿态精度</th><th>本地成本 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td>① 裸 ComfyUI 搭 Qwen-Image + Pose ControlNet 工作流</td><td>骨架级，最高</td><td>本地免费；需升级核心 + 下控制权重（2.1 分支约 7.5GB）+ 配工作流；12GB 显存跑 20B fp8 加控制层需留意峰值。</td></tr>
+          <tr><td>② DWpose 先提骨架图，再喂 Qwen 当参考图</td><td>辅助，有限</td><td>Qwen 不把骨架当硬控制，只多一张结构参考，效果不如真控制层；零额外权重。</td></tr>
+          <tr><td>③ 云端姿态 / 角色双参考生图</td><td>较高（看平台）</td><td>即梦 / 火山 Seedream / 可灵图片等的参考生图或姿态参考；零本地部署，按次计费。</td></tr>
+          <tr><td>④ H3 ref2va 角色参考出片</td><td>首帧定姿、多帧连贯</td><td>这是视频路线不是静态图；角色参考保持形象，姿态由首帧和提示词带。</td></tr>
+          <tr><td>⑤ 维持本地 Qwen 双参考 + 顺序 / 提示词优化</td><td>部分跟随</td><td>零成本，接受非精确复刻；动作图放前、形象图放后，prompt 写明分工。</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -267,6 +291,7 @@
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
+      <li>本地姿态控制工作流（可选）：FreeVideo 封装内无法加装 ControlNet/OpenPose；要本地骨架级复刻，需在裸 ComfyUI 升级核心到 ≥ 2026-09-28（PR #16519），下 Qwen-Image 2.1 Fun ControlNet Union（约 7.5GB，含 Pose），用 DWpose 提取动作骨架后搭工作流；本机已装预处理节点与 Qwen 主模型/VAE，缺控制权重。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
