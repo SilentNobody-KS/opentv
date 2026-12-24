@@ -235,6 +235,29 @@
           <div style="font-size:12px;opacity:.7;margin-top:4px">直连引擎 · Qwen 换装冒烟</div>
         </div>
       </div>
+
+      <h3 style="margin-top:16px">双参考图「形象 + 动作姿态」复刻实测（2026-12-24）</h3>
+      <div class="row">需求：给一张人物形象参考图（长相 / 发型 / 穿搭）+ 一张动作参考图（姿势），让形象人物复刻动作图里的姿势。用本机 Qwen-Image 2.1 Turbo 直连引擎对照实测。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">✓</span><b>形象保留可靠</b>：面容、盘发、薄荷绿拉链上衣、深灰紧身裤、白鞋都能从形象图保留下来。</div>
+      <div class="row"><span class="lab">◐</span><b>动作只能部分跟随，不是精确姿态复刻</b>：后腿抬起、手臂上举抓脚这类肢体姿态会迁移一部分；但跪地、反关节等高难度体式无法完全还原，成品往往仍沿用形象图的站立基础站姿。本地 Qwen 没有独立骨架 / ControlNet / OpenPose 通道，参考图走的是 VAE 外观与内容条件（ref-latent + vision token），两张异质图全靠 prompt 分工描述，做不到骨架级姿势锁定。</div>
+      <div class="row"><span class="lab">顺序</span><b>参考图顺序对跟随效果影响明显</b>：动作图放第一张、形象图放第二张时姿势跟随更好；形象图在前时模型倾向沿用形象图原本的姿势。实测对照见下方两张成品。</div>
+      <div class="row"><span class="lab">注意</span>OpenTV 图片节点的参考图顺序，按上游节点在<b>画布节点数组里的先后</b>排序（不是连线先后）；当前节点的形象节点排在动作节点前，因此后端传出顺序为「形象 → 动作」，姿势跟随偏弱。</div>
+      <div class="row" style="margin-top:8px"><span class="lab">接法</span>图片节点选 <code>qwen-image-2.1-turbo</code>、模式图生图，挂两张参考图，prompt 写明「第一张=动作姿态参考，第二张=人物形象参考」并描述具体肢体动作。要在 OpenTV 内复现「动作在前」，需让动作上游节点排在形象上游节点之前。</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-76787b.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/node-e32de365-1-76787b.jpg" style="width:140px;border-radius:8px" alt="形象在前，动作未跟随">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">形象在前 · 站姿，动作未借到</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/pose-follow-test.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/pose-follow-test.jpg" style="width:140px;border-radius:8px" alt="动作在前，姿态部分跟随">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">动作在前 · 后腿抬起 / 手臂上举，部分跟随</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">若需要<b>逐帧级、骨架一致的精确姿态复刻</b>，本地 FreeVideo 这三款内置模型给不了；需要带 OpenPose / ControlNet 姿态控制的 ComfyUI 裸工作流，或云端支持姿态参考的图片模型渠道。</div>
     </div>
   </section>
 
@@ -243,6 +266,7 @@
     <ul>
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
+      <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
