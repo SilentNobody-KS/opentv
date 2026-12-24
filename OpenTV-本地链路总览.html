@@ -54,7 +54,7 @@
     <h1>OpenTV 本地模型链路总览</h1>
     <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
-      <span class="chip">更新时间：2026-12-23 22:19</span>
+      <span class="chip">更新时间：2026-12-24</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
       <span class="chip">作品目录：D:\OpenTVProjects</span>
     </div>
@@ -76,8 +76,8 @@
         <tr>
           <td>出图</td>
           <td><code>local/minimax-h3-image</code> · FreeVideo（8189）</td>
-          <td><span class="tag ok">已接通</span></td>
-          <td>渠道实测连通：FreeVideo v0.34.0 · RTX 4070，约 10ms，本地模型 3 个。默认出图走本地 FreeVideo。</td>
+          <td><span class="tag warn">协议已改 · 待重启实测</span></td>
+          <td>FreeVideo 引擎在线、图片模型就绪（<code>minimax-h3-image</code>、<code>qwen-image-2.1-turbo</code>）。早期后端把图片当成标准 ComfyUI 节点 <code>MiniMaxH3ImageGenerate</code> 提交到 <code>/prompt</code>，被 FreeVideo 拒绝（该节点不存在）。后端已改为走 FreeVideo 私有图片协议（见第六节）；需重启后端后在画布实测一张图。</td>
         </tr>
         <tr>
           <td>视频生成</td>
@@ -188,9 +188,26 @@
   </section>
 
   <section>
+    <h2>六、图片节点报错专项排查（FreeVideo 私有图片协议）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row">原生智能体建好图片节点、连好角色/姿态参考后跑节点，报「本地工作节点 FreeVideo 不支持 <code>MiniMaxH3ImageGenerate</code> 输出验证」，建议到 Studio 直接运行或检查是否装好对应 H3 Image 组件。</div>
+      <h3 style="margin-top:12px">根因</h3>
+      <div class="row"><span class="lab">①</span>FreeVideo 并不是裸 ComfyUI：8189 跑的是 FreeVideo 自己的 <code>page_service</code> 包装器，<code>/prompt</code> 这条 ComfyUI 兼容桥只放行 <code>FreeVideoGenerate</code>、<code>FreeVideoMedia</code>、<code>FreeVideoLoRAStack</code> 三个节点（纯视频向），其余节点一律 <code>node_not_supported</code>。</div>
+      <div class="row"><span class="lab">②</span>后端旧的图片工作流硬编码了 ComfyUI 节点 <code>MiniMaxH3ImageGenerate</code> + <code>SaveImage</code>，POST 到 <code>/prompt</code>；这个节点类名在 FreeVideo 节点清单里根本不存在，所以被输出验证拒绝。视频工作流会软探 <code>/object_info</code> 自适应节点名，图片工作流当时没做同样适配。</div>
+      <div class="row"><span class="lab">③</span>FreeVideo 本地静态图并不走 ComfyUI 节点，而走它自己的私有 API：<code>GET /freevideo/image-gen</code> 取一次性 <code>X-FreeVideo-Image</code> token → <code>POST /freevideo/image-gen/generate</code> 提交 → <code>POST /freevideo/image-gen/status</code> 轮询 → <code>GET /view?filename=&amp;subfolder=&amp;type=input</code> 下载产物。本机 <code>minimax-h3-image</code>、<code>qwen-image-2.1-turbo</code> 两个图片模型均已就绪。</div>
+      <h3 style="margin-top:12px">修复（后端 <code>server/providers/local-video.ts</code>）</h3>
+      <div class="row"><span class="lab">✓</span>本地引擎判定为 freevideo 时，图片生成改走新的私有协议客户端 <code>generateViaFreeVideoImage</code>：取 token → 上传参考图到 <code>freevideo-image-ref</code> 子目录 → 提交 generate → 轮询 status → 从 input 目录下载完成图。模型 id 自动去掉 <code>local/</code> 前缀映射到 FreeVideo 的 <code>minimax-h3-image</code>。</div>
+      <div class="row"><span class="lab">✓</span>裸 ComfyUI（comfyui 引擎）仍保留旧的标准节点工作流；sglang / tela / h3c / h3-ncnn 各走原有分支，未受影响。</div>
+      <div class="row"><span class="lab">待验证</span>改动已通过服务端类型检查、离线测试与 lint 基线；需重启后端加载新代码后，在画布用一张图端到端实测。当前本地 35B 常驻占满显存，出图前由互斥守护让位。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>五、待办清单</h2>
     <ul>
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
+      <li>出图实测（待重启后端）：图片链路已从 ComfyUI 节点改为 FreeVideo 私有协议；重启画布台后端后，在画布跑一张文生图/参考图生图，确认能下载到成品图。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>

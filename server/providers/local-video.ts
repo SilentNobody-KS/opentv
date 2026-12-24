@@ -403,6 +403,7 @@ async function uploadComfyImage(
   media: string | Buffer,
   fallbackName: string,
   signal?: AbortSignal,
+  subfolder?: string,
 ): Promise<string> {
   const resolved = await resolveInputMedia(media, fallbackName, signal);
   const form = new FormData();
@@ -410,6 +411,7 @@ async function uploadComfyImage(
   form.append('image', new Blob([uint8], { type: resolved.mimeType }), resolved.filename);
   form.append('type', 'input');
   form.append('overwrite', 'true');
+  if (subfolder) form.append('subfolder', subfolder);
 
   const res = await fetch(`${baseUrl}/upload/image`, {
     method: 'POST',
@@ -1107,6 +1109,140 @@ export async function generateLocalVideo(
   });
 }
 
+// FreeVideo private image generation protocol (not a standard ComfyUI /prompt node):
+// GET /freevideo/image-gen for the one-time token → POST /freevideo/image-gen/generate
+// → POST /freevideo/image-gen/status polling → GET /view to download the output.
+const FREEVIDEO_IMAGE_REF_FOLDER = 'freevideo-image-ref';
+
+function normalizeFreeVideoModelId(model?: string): string | undefined {
+  if (!model) return undefined;
+  const stripped = model.trim();
+  return stripped.startsWith('local/') ? stripped.slice('local/'.length) : stripped;
+}
+
+async function generateViaFreeVideoImage(opts: LocalImageGenerationOptions): Promise<LocalGenerationResult> {
+  const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
+  const modelId = normalizeFreeVideoModelId(opts.model);
+  const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
+
+  // 1. Fetch the token and available model info.
+  const infoRes = await fetch(`${baseUrl}/freevideo/image-gen`, {
+    headers: buildAuthHeaders(opts.apiKey, { Accept: 'application/json' }),
+    signal: withTimeout(opts.signal, 8_000),
+  });
+  const infoJson = (await infoRes.json().catch(() => null)) as {
+    token?: string;
+    ready?: boolean;
+    error?: string;
+    message_zh?: string;
+    models?: Array<{ id: string; ready?: boolean; available?: boolean }>;
+  } | null;
+  if (!infoRes.ok || !infoJson?.token) {
+    const reason = infoJson?.error || infoJson?.message_zh || `HTTP ${infoRes.status}`;
+    throw new Error(`FreeVideo image engine is not ready: ${reason}`);
+  }
+  if (infoJson.error) {
+    throw new Error(`FreeVideo image engine error: ${infoJson.error || infoJson.message_zh}`);
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-FreeVideo-Image': infoJson.token,
+  };
+  if (opts.apiKey?.trim()) headers.Authorization = `Bearer ${opts.apiKey.trim()}`;
+
+  // 2. Upload reference images.
+  const images: string[] = [];
+  const referenceImages = opts.referenceImages ?? [];
+  for (let i = 0; i < referenceImages.length; i++) {
+    const name = await uploadComfyImage(
+      baseUrl, opts.apiKey, referenceImages[i], `fv_ref_${i + 1}.png`, opts.signal, FREEVIDEO_IMAGE_REF_FOLDER,
+    );
+    images.push(name);
+  }
+
+  // 3. Submit the generation request.
+  const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
+  const body: Record<string, unknown> = {
+    prompt: opts.prompt,
+    width,
+    height,
+    seed,
+    ...(modelId ? { model: modelId } : {}),
+    ...(images.length ? { images } : {}),
+  };
+  const startRes = await fetch(`${baseUrl}/freevideo/image-gen/generate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: withTimeout(opts.signal, 30_000),
+  });
+  const startJson = (await startRes.json().catch(() => null)) as {
+    job?: string; error?: string; message_zh?: string; phase?: string;
+  } | null;
+  if (!startRes.ok || !startJson?.job) {
+    const reason = startJson?.error || startJson?.message_zh || `HTTP ${startRes.status}`;
+    throw new Error(`FreeVideo image submission failed: ${reason}`);
+  }
+  const job = startJson.job;
+  await opts.onProgress?.(`Submitted local image job ${job}...`);
+
+  // 4. Poll the job status.
+  const deadline = Date.now() + 15 * 60_000;
+  let delayMs = 200;
+  let completed: { file?: string } | null = null;
+  while (Date.now() < deadline) {
+    if (opts.signal?.aborted) throw new Error('Local generation cancelled by user');
+    const stRes = await fetch(`${baseUrl}/freevideo/image-gen/status`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ job, ...(modelId ? { model: modelId } : {}) }),
+      signal: withTimeout(opts.signal, 15_000),
+    });
+    const st = (await stRes.json().catch(() => null)) as {
+      phase?: string; file?: string; error?: string; message_zh?: string; fraction?: number;
+    } | null;
+    const phase = st?.phase;
+    if (phase === 'complete') {
+      completed = st;
+      break;
+    }
+    if (phase === 'failed' || phase === 'cancelled') {
+      const reason = st?.error || st?.message_zh || phase;
+      throw new Error(`FreeVideo image generation ${phase === 'cancelled' ? 'cancelled' : 'failed'}: ${reason}`);
+    }
+    if (!stRes.ok || st?.error) {
+      const reason = st?.error || st?.message_zh || `HTTP ${stRes.status}`;
+      throw new Error(`FreeVideo image status error: ${reason}`);
+    }
+    const pct = typeof st?.fraction === 'number' ? ` ${Math.round(st.fraction * 100)}%` : '';
+    await opts.onProgress?.(`Generating locally (${phase || 'queued'}${pct})...`);
+    await delay(delayMs, undefined, { signal: opts.signal }).catch(() => {
+      throw new Error('Local generation cancelled by user');
+    });
+    delayMs = Math.min(1500, Math.round(delayMs * 1.6));
+  }
+  if (!completed?.file) throw new Error(`FreeVideo image job ${job} timed out or produced no image`);
+
+  // 5. Download the output (finished pictures live under the input folder's freevideo-image subfolder).
+  const at = completed.file.lastIndexOf('/');
+  const filename = at < 0 ? completed.file : completed.file.slice(at + 1);
+  const subfolder = at < 0 ? '' : completed.file.slice(0, at);
+  const qs = new URLSearchParams({ filename, subfolder, type: 'input' });
+  const viewUrl = `${baseUrl}/view?${qs.toString()}`;
+  const viewRes = await fetch(viewUrl, {
+    headers: buildAuthHeaders(opts.apiKey),
+    signal: withTimeout(opts.signal, 120_000),
+  });
+  if (!viewRes.ok) throw new Error(`Failed to download local image ${filename} (HTTP ${viewRes.status})`);
+  const buffer = Buffer.from(await viewRes.arrayBuffer());
+  const headerMime = viewRes.headers.get('content-type')?.split(';')[0]?.trim();
+  const mimeType = headerMime && headerMime !== 'application/octet-stream'
+    ? headerMime
+    : inferMimeTypeFromFilename(filename, 'image/png');
+  return { outputs: [{ buffer, mimeType, sourceUrl: viewUrl }], predictionId: job };
+}
+
 export async function generateLocalImage(
   opts: LocalImageGenerationOptions,
 ): Promise<LocalGenerationResult> {
@@ -1166,7 +1302,12 @@ export async function generateLocalImage(
     throw new Error(`${engine} CLI engine only supports video generation. Use FreeVideo/ComfyUI or a cloud image model for still images.`);
   }
 
-  // ComfyUI / FreeVideo image workflow
+  // FreeVideo 走自己的图片生成协议（私有端点），不是标准 ComfyUI 节点
+  if (engine === 'freevideo') {
+    return generateViaFreeVideoImage(opts);
+  }
+
+  // ComfyUI image workflow
   const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
   const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
 
