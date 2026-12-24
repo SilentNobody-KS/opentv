@@ -85,13 +85,19 @@ export function buildLocalVideoModels(
     },
     {
       id: 'local/qwen-image-2.1-turbo',
-      name: 'Qwen-Image 2.1 Turbo Local',
-      displayName: 'Qwen Image 2.1 · Local Free',
+      name: engine === 'comfyui'
+        ? 'Qwen-Image 2.1 Turbo · ComfyUI 8188'
+        : 'Qwen-Image 2.1 Turbo · FreeVideo 8189',
+      displayName: engine === 'comfyui'
+        ? 'Qwen Image 2.1 · ComfyUI 8188'
+        : 'Qwen Image 2.1 · FreeVideo 8189',
       providerId,
       providerKind: 'local-video',
       modality: 'image',
       categories: ['TEXT-TO-IMAGE', 'IMAGE-TO-IMAGE', 'LOCAL'],
-      description: 'Locally hosted Qwen-Image 2.1 Turbo still image generation with reference-image conditioning (character/clothing reference and editing). $0 cloud cost.',
+      description: engine === 'comfyui'
+        ? 'Bare ComfyUI 8188: identity reference keeps the person; pose reference goes through DWPose skeleton + Fun ControlNet patch for skeleton-level pose replication. $0 local cost.'
+        : 'FreeVideo private image protocol: reference-image swap; pose only partially follows. $0 local cost.',
       costTier: 'budget-10x',
       priceUsd: 0,
       priceUnit: 'image',
