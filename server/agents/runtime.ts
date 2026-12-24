@@ -6,6 +6,7 @@ import { currentTextTarget, describeTextTarget, type TextRoute } from './text-ta
 import { hasTextHistory, type CreateSessionInput, type UpdateAgentSessionPatch } from '../../shared/agent-session-utils.ts';
 import { activeCharge, chargeDetail, chargeScope, chargeSnapshot, withOriginalSettings, type ChargeSnapshot } from './charge.ts';
 import { agentModelRequest, agentProviderModelId } from '../../shared/agent-model-id.ts';
+import { classifyByRules, isLocalDefaultModel, judgeRoute, parseJudgeDecision, resolveRoute, ROUTES, type ModelRoute, type TaskTier } from './model-router.ts';
 import { AgentImportError, importTurnFiles, requestedVideoVersions, requiresConfirmation, turnAuthorization, workflowPreflight } from './turn-policy.ts';
 import { actionBlockMessage, generationLabel, mayUseCredits } from '../../shared/agent-action.ts';
 import { assertValidMediaInputs } from '../media/validate-media.ts';
@@ -2055,6 +2056,47 @@ export class AgentRuntime {
     return { contextLines, textModelOverride, preferredMediaModels, localImagePaths };
   }
 
+  // Judge-only classifier: decides light/heavy before the main turn runs.
+  // A judge failure or any ambiguous reply conservatively falls back to light.
+  private async classifyTaskTier(
+    content: string,
+    selectedNodeCount: number,
+    signal: AbortSignal,
+  ): Promise<TaskTier> {
+    const ruleTier = classifyByRules(content, { selectedNodeCount });
+    if (ruleTier === 'heavy') return 'heavy';
+
+    const judge = judgeRoute();
+    try {
+      const snippet = (content || '').slice(0, 1500);
+      const res = await this.providers.generateText({
+        providerId: judge.providerId,
+        model: judge.model,
+        requireExactProvider: true,
+        temperature: 0.1,
+        maxTokens: 512,
+        disableThinking: true,
+        signal,
+        responseFormat: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Classify the user\'s short-drama canvas task as light or heavy. Reply with JSON only.\n' +
+              'light: concept Q&A, chitchat, reading one image, looking up a single node or asset, listing items, tweaking one small detail, saving one setting, a single-step create.\n' +
+              'heavy: reviewing or summarizing a whole canvas/project, writing scripts or storyboards, bulk-creating nodes, running generation/output, complex multi-step planning, writing long engineering files, multiple attachments or multiple selected nodes.\n' +
+              'When unsure, choose light. Pick heavy only for clearly large-scale, bulk, or creative heavy work.\n' +
+              'Output {"tier":"light"} or {"tier":"heavy"}. Do not explain.',
+          },
+          { role: 'user', content: snippet },
+        ],
+      });
+      return parseJudgeDecision(res.content || '');
+    } catch {
+      return 'light';
+    }
+  }
+
   private async buildCanvasSystemPrompt(
     mode: AgentExecutionMode,
     toolMode: 'native' | 'mcp',
@@ -3586,6 +3628,16 @@ ${choiceHint}
     const maxRounds = 10;
     const { guard, prior, turn, textModelOverride } = context;
     let modelId = textModelOverride || session.modelId;
+    // Auto-routing: only take over turns the user left on the local default.
+    // An explicit @model mention or a switched model must win outright.
+    let routedRoute: ModelRoute | undefined;
+    if (!textModelOverride && !context.switchedModel && isLocalDefaultModel(session.modelId)) {
+      const tier = await this.classifyTaskTier(content, selected.length, abortSignal);
+      routedRoute = resolveRoute(tier);
+      modelId = routedRoute.agentModelId;
+    }
+    let routedToCloud = routedRoute !== undefined && routedRoute.providerId !== ROUTES.light.providerId;
+    let lightFellBack = false;
     const history: ChatMessage[] = [{
       role: 'system', content: await this.buildCanvasSystemPrompt(session.mode, 'native', false, context.adaptation),
     }];
@@ -3649,14 +3701,14 @@ ${choiceHint}
         }
       };
 
-      const request = agentModelRequest(modelId);
+      let request = agentModelRequest(modelId);
       await guard.checkLogin?.();
-      const response = await this.providers.generateText({
+      const issueRequest = () => this.providers.generateText({
         beforeDispatch: guard.checkLogin,
         conversationKey: conversationKey(session),
         ...request,
         requireExactProvider: true,
-        authorizeText: context.authorizeText,
+        authorizeText: routedToCloud ? undefined : context.authorizeText,
         messages: [...history, ...continuation],
         tools,
         temperature: 0.4,
@@ -3689,12 +3741,31 @@ ${choiceHint}
         },
         signal: abortSignal,
       });
+      let response;
+      try {
+        response = await issueRequest();
+      } catch (firstErr) {
+        // Local light model failed (unreachable/credits/error): fall back to the
+        // cloud heavy route once for this turn instead of aborting the task.
+        if (!lightFellBack && routedRoute?.providerId === ROUTES.light.providerId) {
+          lightFellBack = true;
+          routedRoute = resolveRoute('heavy');
+          modelId = routedRoute.agentModelId;
+          routedToCloud = true;
+          request = agentModelRequest(modelId);
+          response = await issueRequest();
+        } else {
+          throw firstErr;
+        }
+      }
 
       modelId = response.providerId && response.providerId !== 'opendesign-account'
         ? agentProviderModelId(response.providerId, response.modelId)
         : response.modelId;
       await callbacks.onModelResolved?.(modelId);
-      session.modelId = modelId;
+      // Keep the session bound to the original local default; a routed cloud
+      // model only serves this turn and must not become the persistent binding.
+      if (!routedRoute) session.modelId = modelId;
       if (!streamedReasoning && response.reasoning?.trim()) {
         streamedReasoning = response.reasoning.trim();
       }
