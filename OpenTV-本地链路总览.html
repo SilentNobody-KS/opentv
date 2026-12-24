@@ -221,6 +221,32 @@
       </table>
       <div class="row" style="margin-top:8px">若要接清单外的生图模型，只能走另一路 ComfyUI（8188）裸工作流或云端图片渠道；FreeVideo 自身不开放自定义图片模型挂载。</div>
       <div class="row" style="margin-top:6px"><span class="lab">渠道结构</span>OpenTV 后端按渠道条目识别引擎（FreeVideo / 标准 ComfyUI / Tela / sglang / h3c 等），不是绑死 FreeVideo。配置里两条本地出片路已并存登记：<code>local-minimax-h3</code>（FreeVideo，8189，当前在用）与 <code>comfyui</code>（标准本机 ComfyUI，8188，已登记地址但引擎未启动）。平时用哪条由节点所选渠道/模型决定，两条可同时挂着、按需切换，无需改代码；但裸 ComfyUI 那条要出片，需先在那边装好对应工作流节点、模型与 ControlNet 权重，启动后才通。</div>
+
+      <h3 style="margin-top:12px">本机 ComfyUI（H3-V30）接入盘点：能否接、缺什么（2026-12-24）</h3>
+      <div class="row"><span class="lab">结论</span>可以接入 <code>D:\ComfyUI\ComfyUI-H3-V30</code>：OpenTV 配置的 <code>comfyui</code> 渠道（8188）就指向这个实例，脚本管家也已登记它的启动命令；核心版本够新，已有不少现成节点和编码器，缺的主要是 Qwen 专用姿态控制权重、骨架预处理模型和后端图片工作流对接。</div>
+      <table style="margin-top:8px">
+        <thead><tr><th>类别</th><th>现状（H3-V30）</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>核心版本</td><td><span style="color:#7ee2a8">已满足</span> 0.42.0 / 2026-10-25</td><td>晚于 Qwen-Image 2.1 FunControl 合并日（2026-09-28），核心已含 <code>QwenImage21FunControl</code> 控制层代码，不用升级核心。</td></tr>
+          <tr><td>Python / 启动</td><td><span style="color:#7ee2a8">已具备</span> 自带 python.exe + main.py</td><td>管家 8188 条目启动命令已配好；启动约 1-2 分钟注册节点。</td></tr>
+          <tr><td>图片基座</td><td>有 <code>qwen-image-2.1-UC-Q6_K.gguf</code>（5.6GB，社区量化）</td><td>⚠ 需在 ComfyUI 加载面板确认架构识别、且是 2.1 非蒸馏基座；若为 turbo 蒸馏版，控制分支可能不匹配。</td></tr>
+          <tr><td>VAE</td><td><span style="color:#7ee2a8">已有</span> qwen_image_2.1_vae_bf16</td><td>models/vae。</td></tr>
+          <tr><td>文本 / 视觉编码器</td><td><span style="color:#7ee2a8">已有</span> qwen_2.5_vl_7b_fp8_scaled、sigclip（E 盘共享）</td><td>经 extra_model_paths.yaml 共享 E:\ComfyUI-Models；Qwen-Image 图片用 VLM 编码器，形象参考用 sigclip。</td></tr>
+          <tr><td>现成节点</td><td><span style="color:#7ee2a8">已装</span> ComfyUI-GGUF、comfyui_controlnet_aux、IPAdapter_plus、Manager、多个 Qwen 图片节点</td><td>骨架预处理、形象参考、GGUF 加载都有对应节点。</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:8px"><span class="lab">缺口</span>要在这套 ComfyUI 跑通「Qwen-Image 2.1 + 姿态 ControlNet」，还缺：</div>
+      <table style="margin-top:6px">
+        <thead><tr><th>#</th><th>缺口</th><th>说明 / 量级</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>Qwen-Image 2.1 Fun ControlNet Union 控制分支</td><td>放进 models/controlnet；现有目录里的都是 SD1.5 / SDXL / Wan，不能复用。约 7.5GB。</td></tr>
+          <tr><td>2</td><td>姿态骨架预处理权重（DWpose / OpenPose 人体检测）</td><td>annotator 目录当前 &gt;1MB 文件为空；controlnet_aux 节点在，但骨架检测模型要另下。</td></tr>
+          <tr><td>3</td><td>基座兼容性核对</td><td>先在加载面板确认 GGUF 是 2.1 非蒸馏基座；若挂 turbo 蒸馏版，控制分支效果/加载可能不成立。</td></tr>
+          <tr><td>4</td><td>OpenTV 后端对接</td><td>视频渠道可用环境变量 <code>OPENTV_LOCAL_H3_WORKFLOW</code> 指向一份标准工作流 JSON 覆盖（不改代码）；图片分支目前硬编码 <code>MiniMaxH3ImageGenerate</code>，要让裸 ComfyUI 出 Qwen 静态图，需补一个图片工作流模板分支（小改后端）。</td></tr>
+          <tr><td>5</td><td>离线自动拉起</td><td>后端对 8188 只检测、不自动 spawn；现在要从管家手动启动。要做到 OpenTV 提交任务时自动拉起 ComfyUI，需补后端/守护联动。</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:8px"><span class="lab">显存协调（12G）</span>现有「显存双模式守护」已把两条出图路 <code>8189 / 8188</code> 都列入出图引擎：任一在线就自动卸载本地大模型让位，空闲 90 秒回拉，<b>不用再新做大模型↔出图互斥脚本</b>。守护只管大模型与出图引擎互斥，<b>不管 FreeVideo ↔ ComfyUI 两个出图引擎之间</b>；12G 下不要同时预载，实际一次只用一条渠道，要干净腾卡用显卡切换脚本。</div>
       <h3 style="margin-top:12px">实测成品（点击缩略图打开原图）</h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
         <div style="text-align:center">
@@ -306,7 +332,8 @@
       <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
-      <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI 升级核心到 ≥ 2026-09-28（PR #16519），下 Qwen-Image 2.1 Fun ControlNet Union（约 7.5GB，含 Pose），用 DWpose 提取动作骨架后搭工作流；本机已装预处理节点与 Qwen 主模型/VAE，缺控制权重。</li>
+      <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI（H3-V30，8188）升级核心已满足，补 Qwen 2.1 Fun ControlNet Union（约 7.5GB，含 Pose）+ DWpose 骨架权重，用 controlnet_aux 提骨架后搭工作流。缺口清单见第四节盘点。</li>
+      <li>裸 ComfyUI 8188 接入待办：① 核对 qwen-image-2.1-UC-Q6_K.gguf 是否 2.1 非蒸馏基座；② 下 Qwen-Image 2.1 Fun ControlNet Union 控制分支与 DWpose/OpenPose 骨架权重；③ 后端补图片工作流模板分支（视频已可用 OPENTV_LOCAL_H3_WORKFLOW 模板覆盖）；④ 需要时再补 OpenTV 提交任务自动拉起 8188 的联动。显存双模式守护已覆盖 8188，无需新增大模型互斥。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
