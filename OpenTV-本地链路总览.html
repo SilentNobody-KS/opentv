@@ -270,7 +270,7 @@
           <tr><td><code>control_v11f1p_sd15_depth_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点：majicMIX 麦橘写实 v7、AWPainting v1.2</td><td>SD1.5 系列整体不用了，才可连同基座一起清</td></tr>
           <tr><td><code>control_v11p_sd15_inpaint_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点（同上）</td><td>同上</td></tr>
           <tr><td><code>control_v11p_sd15_openpose_fp16.safetensors</code></td><td>689 MB</td><td>SD1.5 检查点（同上）</td><td>同上</td></tr>
-          <tr><td><code>controlnet-openpose-sdxl.safetensors</code></td><td>2,386 MB</td><td>SDXL 检查点：RealVisXL_V5.0_fp16</td><td>SDXL 不用了，连同 RealVisXL 一起清</td></tr>
+          <tr><td><code>controlnet-openpose-sdxl.safetensors</code></td><td>2,386 MB</td><td>SDXL 检查点：RealVisXL_V5.0_fp16（6.46 GB）</td><td><b>实测保留</b>：C 方案 SDXL 姿态复刻基座，勿清（详见下方 C 方案实测）</td></tr>
           <tr><td><code>Wan\Wan21_Uni3C_controlnet_fp16.safetensors</code></td><td>1,905 MB</td><td>Wan2.1-I2V-14B-480P_fp8</td><td>Wan2.1 视频路不用了，连同基座一起清</td></tr>
         </tbody>
       </table>
@@ -331,11 +331,31 @@
         <tbody>
           <tr><td>A 人工校正骨架</td><td>网页提骨架后用已装 OpenPose 编辑器把错位/漏检腿点拖到正确位置，导出修正骨架图；后端改用固定骨架图，不再自动抠</td><td>免费</td><td>高（骨架准了才锁得住）</td><td>待打通后端固定骨架图链路；每张高难度动作图人工校一次点</td></tr>
           <tr><td>B 叠加深度/线稿条件</td><td>骨架之外再加一路深度图或线稿补腿部空间关系（遮挡腿在深度里更连续）</td><td>免费，先核实能否接第二路条件</td><td>中，辅助</td><td>需改后端工作流，看 union 补丁是否支持多条件</td></tr>
-          <tr><td>C 换更强基座 + 专用姿态控制网</td><td>SDXL / Flux + 强 OpenPose ControlNet 锁姿态；Qwen2.1 int8 本身跟随弱</td><td>需下大权重</td><td>高</td><td>12G 显存偏紧，可能需量化</td></tr>
+          <tr><td>C 换更强基座 + 专用姿态控制网</td><td>SDXL（RealVisXL V5）+ SDXL OpenPose 控制网锁姿态；Qwen2.1 int8 本身跟随弱</td><td><b>本机零下载</b>（基座 6.46G + 控制网 2.33G 均已在）</td><td>上半身/外露肢体跟随好；遮挡腿仍受骨架检测限制</td><td>实测峰值 9.1G/12G，可跑；竖版 832×1216</td></tr>
           <tr><td>D 云端姿态参考生图</td><td>即梦 / Seedream / 可灵图片的姿态参考</td><td>零本地部署</td><td>看平台</td><td>按次计费</td></tr>
         </tbody>
       </table>
-      <div class="row" style="margin-top:6px"><span class="lab">前置验证</span>走 A 前应先在本机 Qwen 控制网上验证「骨架校准 → 出图腿姿随之变准」这一因果链成立；若骨架正确后出图仍跪坐，瓶颈在控制网/基座，应转 C 或 D。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">前置验证</span>走 A 前应先在本机控制网上验证「骨架校准 → 出图腿姿随之变准」这一因果链成立；若骨架正确后出图仍跪坐，瓶颈在控制网/基座，应转 C 或 D。</div>
+
+      <h3 style="margin-top:12px">C 方案实测 · SDXL + OpenPose（2026-12-24）</h3>
+      <div class="row"><span class="lab">可行性结论</span><b>本机跑得动，核心权重本机已有、零下载</b>。基座 <code>RealVisXL_V5.0_fp16</code>（6.46 GB）+ 控制网 <code>controlnet-openpose-sdxl</code>（2.33 GB）均在 8188 <code>models/</code> 内并被节点识别；D 盘剩 257.5 GB，充足。竖版 832×1216，采样 25 步 dpmpp_2m/karras/cfg6.5，<b>显存峰值 9.1 GB / 12 GB</b>（空闲约 2.9 G，未爆显存）；跑前已停 FreeVideo（8189）释放显存。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">接线要点</span><code>CheckpointLoaderSimple</code> 出 MODEL/CLIP/VAE；姿态图 → <code>DWPreprocessor</code> → 骨架图 → <code>ControlNetLoader</code>；<code>ControlNetApplyAdvanced</code> 本版本<b>不收 model 参数</b>（入参仅 positive/negative/control_net/image/strength/start/end，输出 0=positive、1=negative）；KSampler 的 model 直连 checkpoint MODEL。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">实测表现</span>上半身与外露肢体跟随明显（双臂上举抱头到位），写实度、人体比例正常；但<b>交叠遮挡的后腿依旧盘在地上、没有抬起</b>——与 Qwen 路同一瓶颈：喂进去的骨架本身腿点被 DWPose 认错（左右膝 x 坐标甩到画面两侧），换基座只能照错骨架画，<b>检测侧骨架错，SDXL 也无法纠正</b>。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">结论</span>C 方案链路打通、可作为后续出图基座；但单靠换基座救不了检测错的腿。高难度腿姿仍需 <b>A（人工校正骨架给正确骨架图）+ C（SDXL OpenPose 出图）</b>组合：先把骨架校对，再用这路 SDXL 锁姿态。形象保人第二步叠本机现成的 SDXL IPAdapter（plus vit-h / faceid-plusv2）。</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/1775093113157-1xagoxma-1-480-c42773.jpg">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/1775093113157-1xagoxma-1-480-c42773.jpg" style="width:140px;border-radius:8px" alt="姿态参考图">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">姿态参考 · 跪姿抓后脚</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/sdxl-pose-test-00001.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/sdxl-pose-test-00001.png" style="width:140px;border-radius:8px" alt="SDXL OpenPose 成品">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">SDXL 成品 · 上身跟随好，后腿未抬起</div>
+        </div>
+      </div>
 
 
       <h3 style="margin-top:12px">本次落地改动</h3>
