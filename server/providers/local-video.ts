@@ -124,6 +124,81 @@ function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortS
   return signal ? AbortSignal.any([signal, t]) : t;
 }
 
+/** 本地脚本管家（Butler）HTTP 地址；后端只触发管家拉起，引擎进程归管家托管。 */
+const BUTLER_URL = 'http://127.0.0.1:8960';
+
+/**
+ * 渠道引擎 → 管家 services.json 条目 id 映射。
+ * 也可在 provider.notes 里用 `butler=<id>` 显式覆盖。
+ */
+function butlerServiceId(engine: string, notes?: string): string | undefined {
+  const note = parseNotesMap(notes);
+  if (note.butler) return note.butler;
+  const map: Record<string, string> = {
+    freevideo: 'ui_freevideo',
+    comfyui: 'comfyui',
+  };
+  return map[engine];
+}
+
+async function probeEngineReady(
+  baseUrl: string,
+  apiKey?: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${baseUrl}/system_stats`, {
+      method: 'GET',
+      headers: buildAuthHeaders(apiKey, { Accept: 'application/json' }),
+      signal: withTimeout(signal, 4_000),
+    });
+    return res.ok;
+  } catch {
+    // fail-open: probe failure reads as the engine being offline; no error to surface here
+    return false;
+  }
+}
+
+/**
+ * 提交任务前确保本地引擎在线：先探测 /system_stats，离线则经脚本管家拉起对应条目，
+ * 轮询直到就绪。管家不可用、无映射条目或超时都不阻断流程，交回原生成路径报离线错误。
+ */
+async function ensureLocalEngineStarted(
+  engine: string,
+  baseUrl: string,
+  notes: string | undefined,
+  apiKey: string | undefined,
+  signal: AbortSignal | undefined,
+  onProgress?: (message: string) => void,
+): Promise<void> {
+  if (await probeEngineReady(baseUrl, apiKey, signal)) return;
+
+  const svcId = butlerServiceId(engine, notes);
+  if (!svcId) return;
+
+  onProgress?.(`本地引擎离线，经脚本管家拉起 ${svcId}…`);
+  try {
+    await fetch(`${BUTLER_URL}/api/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: svcId, action: 'start' }),
+      signal: withTimeout(signal, 10_000),
+    });
+  } catch {
+    // fail-open: butler unreachable or start request failed; fall through to the normal offline error
+    return;
+  }
+
+  const deadline = Date.now() + 150_000;
+  while (Date.now() < deadline) {
+    await delay(3_000, undefined, { signal });
+    if (await probeEngineReady(baseUrl, apiKey, signal)) {
+      onProgress?.('本地引擎已就绪');
+      return;
+    }
+  }
+}
+
 export function detectLocalVideoEngine(
   provider: Pick<ProviderConfig, 'baseUrl' | 'notes'>,
 ): LocalVideoEngine {
@@ -1060,6 +1135,7 @@ export async function generateLocalVideo(
 
   // ComfyUI / FreeVideo adapter
   const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
+  await ensureLocalEngineStarted(engine, baseUrl, opts.notes, opts.apiKey, opts.signal, opts.onProgress);
   const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
   const fps = 24;
   const frames = Math.max(24, Math.round((opts.duration ?? 5) * fps));
@@ -1113,6 +1189,104 @@ export async function generateLocalVideo(
 // GET /freevideo/image-gen for the one-time token → POST /freevideo/image-gen/generate
 // → POST /freevideo/image-gen/status polling → GET /view to download the output.
 const FREEVIDEO_IMAGE_REF_FOLDER = 'freevideo-image-ref';
+
+// Bare ComfyUI (8188) · Qwen-Image 2.1 still-image stack.
+// Filenames follow the local H3-V30 install; if the weights move, update these constants.
+const QWEN21_UNET_GGUF = 'qwen-image-2.1-UC-Q6_K.gguf';
+const QWEN21_CLIP = 'qwen3vl_8b_bf16.safetensors';
+const QWEN21_VAE = 'qwen_image_2.1_vae_bf16.safetensors';
+const QWEN21_CTRL_PATCH = 'qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors';
+
+function isQwen21Model(model?: string): boolean {
+  return /qwen[-_ ]?image[-_ ]?2\.?1/i.test(model || '');
+}
+
+/**
+ * Build a standard ComfyUI /prompt workflow for the bare ComfyUI Qwen-Image 2.1 stack.
+ * refNames[0] is the identity/clothing reference (fed to the text encoder as image_1);
+ * refNames[1] is an optional pose reference (DWPose skeleton → Fun ControlNet patch).
+ */
+function buildQwen21ComfyImageWorkflow(
+  opts: { prompt: string; negativePrompt?: string; seed?: number },
+  refNames: string[],
+): Record<string, unknown> {
+  const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
+  const wf: Record<string, unknown> = {};
+  let nextId = 1;
+  const allocId = () => String(nextId++);
+
+  const unetId = allocId();
+  wf[unetId] = { class_type: 'UnetLoaderGGUF', inputs: { unet_name: QWEN21_UNET_GGUF } };
+  const clipId = allocId();
+  wf[clipId] = { class_type: 'CLIPLoader', inputs: { clip_name: QWEN21_CLIP, type: 'qwen_image' } };
+  const vaeId = allocId();
+  wf[vaeId] = { class_type: 'VAELoader', inputs: { vae_name: QWEN21_VAE } };
+
+  let identityRefNode: string | undefined;
+  if (refNames[0]) {
+    identityRefNode = allocId();
+    wf[identityRefNode] = { class_type: 'LoadImage', inputs: { image: refNames[0] } };
+  }
+
+  // Optional pose reference: skeleton → Fun ControlNet patch injected into the model.
+  let modelRef: [string, number] = [unetId, 0];
+  if (refNames[1]) {
+    const poseImgId = allocId();
+    wf[poseImgId] = { class_type: 'LoadImage', inputs: { image: refNames[1] } };
+    const dwId = allocId();
+    wf[dwId] = {
+      class_type: 'DWPreprocessor',
+      inputs: { image: [poseImgId, 0], detect_hand: 'enable', detect_body: 'enable', detect_face: 'enable' },
+    };
+    const patchId = allocId();
+    wf[patchId] = { class_type: 'ModelPatchLoader', inputs: { name: QWEN21_CTRL_PATCH } };
+    const ctrlId = allocId();
+    wf[ctrlId] = {
+      class_type: 'QwenImageDiffsynthControlnet',
+      inputs: {
+        model: [unetId, 0],
+        model_patch: [patchId, 0],
+        vae: [vaeId, 0],
+        image: [dwId, 0],
+        strength: 1.0,
+      },
+    };
+    modelRef = [ctrlId, 0];
+  }
+
+  const encId = allocId();
+  const encInputs: Record<string, unknown> = {
+    clip: [clipId, 0],
+    prompt: opts.prompt,
+    negative_prompt: opts.negativePrompt || '',
+    resolution: 1024,
+    vae: [vaeId, 0],
+  };
+  if (identityRefNode) encInputs['images.image_1'] = [identityRefNode, 0];
+  wf[encId] = { class_type: 'TextEncodeQwenImage21', inputs: encInputs };
+
+  const samplerId = allocId();
+  wf[samplerId] = {
+    class_type: 'KSampler',
+    inputs: {
+      model: modelRef,
+      positive: [encId, 0],
+      negative: [encId, 1],
+      latent_image: [encId, 2],
+      seed,
+      steps: 20,
+      cfg: 1.0,
+      sampler_name: 'euler',
+      scheduler: 'simple',
+      denoise: 1.0,
+    },
+  };
+  const decodeId = allocId();
+  wf[decodeId] = { class_type: 'VAEDecode', inputs: { samples: [samplerId, 0], vae: [vaeId, 0] } };
+  const saveId = allocId();
+  wf[saveId] = { class_type: 'SaveImage', inputs: { images: [decodeId, 0], filename_prefix: 'opentv_qwen21_img' } };
+  return wf;
+}
 
 function normalizeFreeVideoModelId(model?: string): string | undefined {
   if (!model) return undefined;
@@ -1302,45 +1476,59 @@ export async function generateLocalImage(
     throw new Error(`${engine} CLI engine only supports video generation. Use FreeVideo/ComfyUI or a cloud image model for still images.`);
   }
 
+  const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
+  await ensureLocalEngineStarted(engine, baseUrl, opts.notes, opts.apiKey, opts.signal, opts.onProgress);
+
   // FreeVideo 走自己的图片生成协议（私有端点），不是标准 ComfyUI 节点
   if (engine === 'freevideo') {
     return generateViaFreeVideoImage(opts);
   }
 
   // ComfyUI image workflow
-  const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
   const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
 
-  let refName: string | undefined;
-  if (opts.referenceImages?.[0]) {
-    refName = await uploadComfyImage(baseUrl, opts.apiKey, opts.referenceImages[0], 'ref_image.png', opts.signal);
+  // Upload all reference images: [0] identity/clothing, [1] optional pose reference.
+  const refNames: string[] = [];
+  if (opts.referenceImages?.length) {
+    for (let i = 0; i < opts.referenceImages.length; i++) {
+      refNames.push(await uploadComfyImage(baseUrl, opts.apiKey, opts.referenceImages[i], `qwen_ref_${i + 1}.png`, opts.signal));
+    }
   }
 
-  const workflow: Record<string, unknown> = {
-    '1': {
-      class_type: 'MiniMaxH3ImageGenerate',
-      inputs: {
-        prompt: opts.prompt,
-        ...(opts.negativePrompt ? { negative_prompt: opts.negativePrompt } : {}),
-        width,
-        height,
-        seed,
-        ...(refName ? { reference_image: ['3', 0] } : {}),
+  let workflow: Record<string, unknown>;
+  if (isQwen21Model(opts.model)) {
+    workflow = buildQwen21ComfyImageWorkflow(
+      { prompt: opts.prompt, negativePrompt: opts.negativePrompt, seed },
+      refNames,
+    );
+  } else {
+    const refName = refNames[0];
+    workflow = {
+      '1': {
+        class_type: 'MiniMaxH3ImageGenerate',
+        inputs: {
+          prompt: opts.prompt,
+          ...(opts.negativePrompt ? { negative_prompt: opts.negativePrompt } : {}),
+          width,
+          height,
+          seed,
+          ...(refName ? { reference_image: ['3', 0] } : {}),
+        },
       },
-    },
-    '2': {
-      class_type: 'SaveImage',
-      inputs: {
-        images: ['1', 0],
-        filename_prefix: 'opentv_h3_img',
+      '2': {
+        class_type: 'SaveImage',
+        inputs: {
+          images: ['1', 0],
+          filename_prefix: 'opentv_h3_img',
+        },
       },
-    },
-  };
-  if (refName) {
-    workflow['3'] = {
-      class_type: 'LoadImage',
-      inputs: { image: refName },
     };
+    if (refName) {
+      workflow['3'] = {
+        class_type: 'LoadImage',
+        inputs: { image: refName },
+      };
+    }
   }
 
   return runComfyPromptAndDownload({

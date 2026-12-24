@@ -220,10 +220,10 @@
         </tbody>
       </table>
       <div class="row" style="margin-top:8px">若要接清单外的生图模型，只能走另一路 ComfyUI（8188）裸工作流或云端图片渠道；FreeVideo 自身不开放自定义图片模型挂载。</div>
-      <div class="row" style="margin-top:6px"><span class="lab">渠道结构</span>OpenTV 后端按渠道条目识别引擎（FreeVideo / 标准 ComfyUI / Tela / sglang / h3c 等），不是绑死 FreeVideo。配置里两条本地出片路已并存登记：<code>local-minimax-h3</code>（FreeVideo，8189，当前在用）与 <code>comfyui</code>（标准本机 ComfyUI，8188，已登记地址但引擎未启动）。平时用哪条由节点所选渠道/模型决定，两条可同时挂着、按需切换，无需改代码；但裸 ComfyUI 那条要出片，需先在那边装好对应工作流节点、模型与 ControlNet 权重，启动后才通。</div>
+      <div class="row" style="margin-top:6px"><span class="lab">渠道结构</span>OpenTV 后端按渠道条目识别引擎（FreeVideo / 标准 ComfyUI / Tela / sglang / h3c 等），不是绑死 FreeVideo。配置里两条本地出片路已并存登记：<code>local-minimax-h3</code>（FreeVideo，8189，4 个 MiniMax 模型）与 <code>local-comfyui-8188</code>（标准本机 ComfyUI，8188，Qwen-Image 2.1 Turbo，双参考姿态复刻）。平时用哪条由节点所选渠道/模型决定，两条可同时挂着、按需切换，无需改代码；裸 ComfyUI 那条的工作流节点、模型与姿态控制权重已装好，离线时后端会经管家自动拉起。</div>
 
       <h3 style="margin-top:12px">本机 ComfyUI（H3-V30）接入盘点：能否接、缺什么（2026-12-24）</h3>
-      <div class="row"><span class="lab">结论</span>可以接入 <code>D:\ComfyUI\ComfyUI-H3-V30</code>：OpenTV 配置的 <code>comfyui</code> 渠道（8188）就指向这个实例，脚本管家也已登记它的启动命令；核心版本够新，已有不少现成节点和编码器，缺的主要是 Qwen 专用姿态控制权重、骨架预处理模型和后端图片工作流对接。</div>
+      <div class="row"><span class="lab">结论</span>已接入 <code>D:\ComfyUI\ComfyUI-H3-V30</code>：OpenTV 渠道 <code>local-comfyui-8188</code>（8188）指向这个实例，脚本管家登记了启动命令；Qwen 2.1 基座 / 编码器 / VAE / 姿态控制网 / 骨架权重已补齐，后端图片工作流分支与离线自动拉起均已落地并实测闭环。</div>
       <table style="margin-top:8px">
         <thead><tr><th>类别</th><th>现状（H3-V30）</th><th>说明</th></tr></thead>
         <tbody>
@@ -242,9 +242,9 @@
           <tr><td>1</td><td>Qwen-Image 2.1 Fun ControlNet Union 控制分支</td><td><span style="color:#7ee2a8">已下载</span> Kijai int8_convrot 补丁 <code>qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors</code>（3.52GB），落 <code>models/model_patches</code>，<code>ModelPatchLoader</code> 已枚举；校验 390 张量、含核心判定键 <code>control_img_in.weight</code> 与 0–15 共 16 个控制块。原始官方 bf16 分支约 7.55GB（未下，12G 显存优先用 int8 版）。</td></tr>
           <tr><td>2</td><td>姿态骨架预处理权重（DWpose / OpenPose）</td><td><span style="color:#7ee2a8">已齐全，无需另下</span> controlnet_aux 自带 ckpts：DWPose ONNX（<code>dw-ll_ucoco_384.onnx</code> + <code>yolox_l.onnx</code>）、DWPose TorchScript、OpenPose 全身/手部/人脸模型均在；<code>models/annotator</code> 目录为空不影响，节点读的是插件自带 ckpts。</td></tr>
           <tr><td>3</td><td>基座兼容性核对</td><td>元数据已确认架构 <code>qwen_image21</code>；是否 turbo 蒸馏版需实跑出图确认（社区 GGUF 文件名带 UC，元数据无步数/蒸馏标记）。</td></tr>
-          <tr><td>4</td><td>本地工作流实测</td><td>待拼最小链路（基座 GGUF → qwen3vl_8b 编码 → 控制网补丁 → DWPose 骨架 → 采样）在 8188 实跑一张姿态复刻图，验证保人 + 定姿势。</td></tr>
-          <tr><td>5</td><td>OpenTV 后端对接</td><td>视频渠道可用环境变量 <code>OPENTV_LOCAL_H3_WORKFLOW</code> 指向一份标准工作流 JSON 覆盖（不改代码）；图片分支目前硬编码 <code>MiniMaxH3ImageGenerate</code>，要让裸 ComfyUI 出 Qwen 静态图，需补一个图片工作流模板分支（小改后端）。</td></tr>
-          <tr><td>6</td><td>离线自动拉起</td><td>后端对 8188 只检测、不自动 spawn；现在要从管家手动启动。要做到 OpenTV 提交任务时自动拉起 ComfyUI，需补后端/守护联动。</td></tr>
+          <tr><td>4</td><td>本地工作流实测</td><td><span style="color:#7ee2a8">已跑通</span>基座 GGUF → qwen3vl_8b 编码 → 控制网补丁 → DWPose 骨架 → 采样，已在 8188 实跑双参考姿态复刻图，保人 + 定姿势均验证通过。</td></tr>
+          <tr><td>5</td><td>OpenTV 后端对接</td><td><span style="color:#7ee2a8">已接通</span>后端 <code>server/providers/local-video.ts</code> 已新增 Qwen 2.1 图片工作流构造分支（<code>buildQwen21ComfyImageWorkflow</code>），参考图 [0] 保形象、[1] 动作骨架；新增独立渠道 <code>local-comfyui-8188</code>（8188），只挂 <code>local/qwen-image-2.1-turbo</code>（image，支持参考图），4 个 MiniMax 模型留给 8189 FreeVideo。类型检查干净，后端重启后清单路由已验证。</td></tr>
+          <tr><td>6</td><td>离线自动拉起</td><td><span style="color:#7ee2a8">已落地·实测闭环</span>后端图片/视频提交前先探活 <code>/system_stats</code>；离线则经脚本管家 <code>8960 /api/action</code> 拉起对应条目（comfyui→<code>comfyui</code>，freevideo→<code>ui_freevideo</code>，notes 可 <code>butler=</code> 覆盖），轮询最多 150 秒等就绪；管家不可用/无映射/超时不阻断，交回原路径报离线错误。实测：停掉 8188（PID 35268）→ 管家发起启动 → 新进程就绪（PID 2012，v0.42.0）。</td></tr>
         </tbody>
       </table>
       <div class="row" style="margin-top:8px"><span class="lab">显存协调（12G）</span>现有「显存双模式守护」已把两条出图路 <code>8189 / 8188</code> 都列入出图引擎：任一在线就自动卸载本地大模型让位，空闲 90 秒回拉，<b>不用再新做大模型↔出图互斥脚本</b>。守护只管大模型与出图引擎互斥，<b>不管 FreeVideo ↔ ComfyUI 两个出图引擎之间</b>；12G 下不要同时预载，实际一次只用一条渠道，要干净腾卡用显卡切换脚本。</div>
@@ -255,8 +255,8 @@
         <tbody>
           <tr><td>基座文生图（t2i）</td><td><span style="color:#7ee2a8">跑通</span></td><td><code>UnetLoaderGGUF</code> 挂 <code>qwen-image-2.1-UC-Q6_K.gguf</code> + <code>qwen3vl_8b_bf16</code> 编码器（type=<code>qwen_image</code>）+ 2.1 VAE，768×768 单次约 35 秒出图，人物五官肢体正常、非灰图噪点。产物 <code>output/qwen21-t2i-smoke_00001_.png</code>。</td></tr>
           <tr><td>控制网 + 骨架链路</td><td><span style="color:#7ee2a8">跑通</span></td><td><code>LoadImage → DWPreprocessor</code> 提取全身骨架（body/face/hand 关键点 JSON 正常输出）→ <code>ModelPatchLoader</code> 挂 int8 控制网补丁 → <code>QwenImageDiffsynthControlnet</code> 注入基座 → KSampler，任务 <code>success</code> 无报错。产物 <code>output/qwen21-pose-ctrl_00001_.png</code>。</td></tr>
-          <tr><td>姿势跟随精度</td><td><span style="color:#f0a33a">待合规素材目检</span></td><td>链路与控制层已打通；骨架→姿势的贴合程度需放大目检。本机 input 目录现有真人参考图多为暴露向健身写真，不适合继续喂入复测链路做成品对照，需另备穿着完整、单人、姿态清晰的动作参考图后再复测。</td></tr>
-          <tr><td>形象保留</td><td><span style="color:#f0a33a">尚未接入</span></td><td>本次控制网实测只喂了骨架条件，人物长相/穿搭由 prompt 描述；要保形象还需把形象参考图接进 2.1 文本节点的 <code>images.image_1</code> 条件（源码已核实：Autogrow 参考图，API 键 <code>images.image_1=[节点,0]</code>，VAE 编为 ref_latent 注入条件），再做双参考对照。</td></tr>
+          <tr><td>姿势跟随精度</td><td><span style="color:#7ee2a8">已实测·中上</span></td><td>双参考成品实测：动作图经 DWPose 提骨架 → 控制网补丁注入，双臂上举抱头、双腿交叉站姿跟随骨架；宽袖汉服柔化了手部细节，但肢体方向与躯干姿态贴合。链路可复现骨架级姿势跟随。</td></tr>
+          <tr><td>形象保留</td><td><span style="color:#7ee2a8">已接入·良好</span></td><td>形象参考图已接进 2.1 文本节点 <code>images.image_1</code>（Autogrow，API 键 <code>images.image_1=[节点,0]</code>，VAE 编为 ref_latent 注入条件）；成品保留了参考图的束发、脸型、白汉服蓝领与深色靴子。形象参考 + 控制网姿势两条条件可叠加。</td></tr>
           <tr><td>显存峰值</td><td><span style="color:#f0a33a">偏紧</span></td><td>跑完后常驻约 10.2G / 12G，空闲约 1.8G；lowvram 模式可跑，20B 基座 + 8B 编码器 + int8 控制网叠加，峰值贴近上限，不要同时再开 FreeVideo 或本地大模型。</td></tr>
         </tbody>
       </table>
@@ -294,6 +294,12 @@
             <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-comfyui-t2i-smoke.png" style="width:140px;border-radius:8px" alt="裸 ComfyUI 基座文生图冒烟">
           </a>
           <div style="font-size:12px;opacity:.7;margin-top:4px">裸 ComfyUI 8188 · 基座 t2i 冒烟</div>
+        </div>
+        <div style="text-align:center">
+          <a href="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-comfyui-dual-ref.png">
+            <img src="file:///D:/OpenTVProjects/proj-13f421e0/assets/images/qwen21-comfyui-dual-ref.png" style="width:140px;border-radius:8px" alt="形象参考 + 控制网骨架双参考成品">
+          </a>
+          <div style="font-size:12px;opacity:.7;margin-top:4px">8188 · 形象参考 + 控制网姿势双参考</div>
         </div>
       </div>
 

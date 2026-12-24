@@ -8,7 +8,7 @@ export function buildLocalVideoModels(
   const providerId = provider.id || 'local-minimax-h3';
   const isNcnn = engine === 'h3-ncnn';
   const isTela = engine === 'tela';
-  const curated: ModelDescriptor[] = [
+  const curatedAll: ModelDescriptor[] = [
     {
       id: 'local/minimax-h3-fl2va',
       name: isNcnn
@@ -101,6 +101,11 @@ export function buildLocalVideoModels(
       aliases: ['local-qwen-image', 'local/qwen-image-2.1-turbo'],
     },
   ];
+
+  // 裸 ComfyUI(8188) 只跑 Qwen 2.1 图片栈；MiniMax H3 视频/图片节点留给 FreeVideo(8189)。
+  const curated: ModelDescriptor[] = engine === 'comfyui'
+    ? curatedAll.filter((m) => m.id === 'local/qwen-image-2.1-turbo')
+    : curatedAll;
 
   const seen = new Set(curated.map((m) => m.id));
   for (const custom of provider.customModels ?? []) {
