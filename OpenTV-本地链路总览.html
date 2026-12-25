@@ -134,7 +134,7 @@
       </div>
       <div class="card">
         <h3>纯聊天 / 看图模式</h3>
-        <p>出片引擎关闭（离线）后，守护检测到引擎离线，自动把本地 35B 拉回常驻，回到聊天看图模式。无需手动启停。</p>
+        <p>出片引擎离线，或在线但空闲满 20 秒（队列空、引擎自用显存低于 2GB），守护自动把本地 35B 拉回常驻，回到聊天看图模式；不必等引擎进程退出。OpenTV 自己出片时也会主动让位并立刻回拉，无需手动启停。</p>
       </div>
       <div class="card">
         <h3>探活与防抖</h3>
@@ -142,7 +142,7 @@
       </div>
     </div>
     <div class="note">
-      关键约束：本机显卡 12GB，FreeVideo 启动即预载视频模型占满显存，与本地大模型不能共存。本机为 WDDM 模式，<code>nvidia-smi</code> 进程级显存全部读不到（N/A），守护改用「引擎在线探活 + 总显存水位」判断，不依赖进程级显存累加。大模型本体在内存中（约 16.7GB），让出显存后纯 CPU 推理约 6 token/秒。守护脚本在后台运行并加入开机自启。
+      关键约束：本机显卡 12GB，FreeVideo 启动即预载视频模型占满显存，与本地大模型不能共存。本机为 WDDM 模式，<code>nvidia-smi</code> 进程级显存全部读不到（N/A）。<b>2026-12-25 修正</b>：守护改用「引擎在线探活 + 引擎自报的 <code>torch_vram_total</code>（≥2GB 视为忙）+ <code>/queue</code> 是否有任务」判断忙闲，<u>不再用全卡水位</u>——旧逻辑会把本地大模型自己的 10.8GB 当成"引擎在出片"，导致大模型一拉回来就被踢掉、对话被截断。大模型本体在内存中（约 16.7GB），让出显存后纯 CPU 推理约 6 token/秒。守护脚本在后台运行并加入开机自启。
     </div>
     <div class="note" style="margin-top:16px;border-left-color:var(--accent)">
       <b>对话 Agent 与出片工具链路（2026-12-23 核实）</b>
@@ -358,6 +358,38 @@
       <div class="row"><span class="lab">·</span>出视频改接 8188 ComfyUI：按 <code>MiniMaxH3Director</code> 真实节点结构写自定义工作流模板（<code>PROMPT / FIRST_FRAME / WIDTH / HEIGHT / FRAMES / FPS / SEED</code> 占位），并让「按需拉起、用完卸载」的显存互斥脚本覆盖它。</div>
       <div class="row"><span class="lab">·</span>串片：两段视频就绪后由智能体调 <code>opentv_stitch_video</code> 落盘，形成"建项目→出图→出片→拼接"整条无人值守链路。</div>
       <div class="row"><span class="lab">·</span>本轮代码改动：<code>server/agents/runtime.ts</code>（本地免费判定 + 视频接线提示词）、<code>server/agents/pi-embedded.ts</code>、<code>server/agents/pi-contract.ts</code>、<code>server/agents/turn-policy.ts</code>、<code>server/workflows/execution-guard.ts</code>、<code>server/workflows/executor.ts</code>；类型检查与静态检查均 0 问题。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补七、全流程无人值守出片打通（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>目标（用户原话）</h3>
+      <div class="row"><span class="lab">①</span>右侧对话里一句话下指令，智能体自己跑完「出图 → 出视频 → 拼成片」，全程不点画布、不问我确认、不靠主 Agent 手工调接口。</div>
+      <h3 style="margin-top:12px">怎么打通的（四处改动，都在 OpenTV 里）</h3>
+      <table>
+        <tr><th>环节</th><th>做法</th></tr>
+        <tr><td>视频引擎换到本机 ComfyUI（8188）</td><td>按该机真实节点写模板 <code>workflows\h3-comfyui-fl2v.json</code>：<code>UNETLoader</code>(H3 fl2va int8) + <code>CLIPLoader</code>(qwen3vl/minimax) + 视频/音频 <code>VAELoader</code> + <code>MiniMaxH3DirectorGroupImageToVideo</code> + <code>MiniMaxH3Director</code> + <code>CreateVideo</code> + <code>SaveVideo</code>。占位符 <code>{{PROMPT}} {{FIRST_FRAME}} {{LAST_FRAME}} {{WIDTH}} {{HEIGHT}} {{FRAMES}} {{FPS}} {{SECONDS}} {{SEED}} {{MODEL}}</code>。</td></tr>
+        <tr><td>模板按渠道配置、不再吃全局环境变量</td><td>渠道备注即配置：<code>engine=comfyui; vram=swap; llmurl=http://127.0.0.1:8080; workflow=D:\项目\openTV\workflows\h3-comfyui-fl2v.json</code>。模板里没给的素材（没有首帧/尾帧）自动剪掉对应的 <code>LoadImage</code> 节点与接线，一份模板同时支持文生视频、图生视频、首尾帧。</td></tr>
+        <tr><td>12GB 显存互斥（出片时大模型让位，出完立刻回拉）</td><td>提交前经脚本管家停本地大模型 → 出片 → 调 ComfyUI <code>/free</code> 卸载权重 → 经管家把大模型拉回、轮询到 <code>/v1/models</code> 就绪才返回。整段算力让位对用户透明，不需要手动切。</td></tr>
+        <tr><td>大模型让位期间的对话请求不再报错</td><td>本地文本路由在连接被拒时按 3 秒间隔重试（最多约 2 分钟），等大模型重新上线再发请求；以前这里会直接把整个回合判成 <code>Model request failed</code>。</td></tr>
+      </table>
+      <h3 style="margin-top:12px">顺带揪出的真 bug：大模型被"自己"踢掉</h3>
+      <div class="row"><span class="lab">①</span>显存守护原来用<b>全卡水位</b>判断「引擎是不是在出片」。大模型一加载就占 10.8/12GB，守护立刻认定引擎忙 → 停掉大模型 → 20 秒后空闲又拉回 → 再判定忙 → 再踢。日志里 21:39–21:44 就是这条死循环，这就是「出片完了大模型起不来 / 一组对话被截断」的真正原因。</div>
+      <div class="row"><span class="lab">②</span>改为看<b>引擎自己</b>的占用：ComfyUI 自报的 <code>torch_vram_total</code> ≥ 2GB，或 <code>/queue</code> 里有任务，才算忙；全卡水位不再参与判断。修好后日志稳定为「LLM=True 忙=False 引擎自用=0.09GB」，不再互踢。</div>
+      <h3 style="margin-top:12px">实测（对话栏发一句话，全程零点击）</h3>
+      <table>
+        <tr><th>动作</th><th>结果</th></tr>
+        <tr><td>智能体跑 <code>vid-dawn-pier</code></td><td><code>completed</code>，耗时 331.8 秒（480p / 5.17 秒画面 / 24fps），产出 <code>assets/videos/vid-dawn-pier-1-ae0019.mp4</code>（1.52MB）</td></tr>
+        <tr><td>智能体跑 <code>vid-langtonghai</code></td><td><code>completed</code>，产出 <code>assets/videos/vid-langtonghai-1-d9f3c5.mp4</code>（1.94MB）</td></tr>
+        <tr><td>智能体调 <code>opentv_stitch_video</code></td><td>自己发现路径写错、自己去查真实文件名、自己重拼 → 成片 <code>assets/videos/final.mp4</code>，10.39 秒 / 1280×720 / 4.14MB，含音频轨</td></tr>
+      </table>
+      <h3 style="margin-top:12px">参数与边界（记住这几条就不会踩坑）</h3>
+      <div class="row"><span class="lab">①</span>视频模型用新档 <code>local/minimax-h3-comfy</code>（渠道 <b>ComfyUI 裸链路（8188）</b>）。FreeVideo（8189）现在只出图，不再挂 <code>defaultVideoModel</code>，避免新建视频节点继续落到跑不通的通道。</div>
+      <div class="row"><span class="lab">②</span>速度参考：480p / 5 秒 / 25 步 ≈ 5~6 分钟一段；720p 会明显更慢，长片建议按段出再拼。总帧按 H3 的 17k+5 网格，宽高必须是 32 的倍数（模板内已自动对齐）。</div>
+      <div class="row"><span class="lab">③</span>成片默认走拼接升频到 1280×720，画面与音轨都保留；需要单段原片可直接取 <code>assets/videos/&lt;节点&gt;-1-*.mp4</code>。</div>
+      <h3 style="margin-top:12px">本轮文件</h3>
+      <div class="row"><span class="lab">·</span><code>workflows/h3-comfyui-fl2v.json</code>（新）、<code>server/providers/local-video.ts</code>（模板按渠道 + 素材剪枝 + 尺寸对齐 + 显存让位/回拉）、<code>server/agents/pi-embedded.ts</code>（本地模型连接重试）、<code>C:\Users\Administrator\.opentv\config.json</code>（新视频模型档 + 渠道备注）、<code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code>（忙判据修正）。类型检查通过，静态检查维持改动前基线。</div>
     </div>
   </section>
 
@@ -643,17 +675,17 @@
   <section>
     <h2>五、待办清单</h2>
     <ul>
-      <li>出片实测：引擎与渠道已连通，建议在画布重跑一次「参考图生视频」节点，确认真实出片链路；720P 以上视频在 12G 卡上需留意显存峰值。</li>
+      <li>出片实测：<b>已闭环（2026-12-25）</b>——视频改走本机 ComfyUI（8188）导演台模板，对话栏一句话跑完「出视频 → 拼接成片」，成片 <code>assets/videos/final.mp4</code> 10.39 秒 / 1280×720，详见「三·补七」。480p / 5 秒一段约 5~6 分钟，720P 以上在 12G 卡上仍要留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
       <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI（H3-V30，8188）升级核心已满足，补 Qwen 2.1 Fun ControlNet Union（约 7.5GB，含 Pose）+ DWpose 骨架权重，用 controlnet_aux 提骨架后搭工作流。缺口清单见第四节盘点。</li>
       <li>裸 ComfyUI 8188 接入待办：① 基座元数据已确认 qwen_image21 / Q6_K，待实跑确认非蒸馏；② ✓ 控制网 int8 补丁已下到 model_patches、DWPose/OpenPose 骨架权重现成；③ 拼最小工作流在 8188 实测姿态复刻（保人 + 定姿势）；④ 后端补图片工作流模板分支（视频已可用 OPENTV_LOCAL_H3_WORKFLOW 模板覆盖）；⑤ 需要时再补 OpenTV 提交任务自动拉起 8188 的联动。显存双模式守护已覆盖 8188，无需新增大模型互斥。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
-      <li>出片回退：另一路 ComfyUI（8188）当前未启动；默认走 FreeVideo（8189），需要时再拉起。</li>
+      <li>出片回退：视频主路已改本机 ComfyUI（8188 · <code>local/minimax-h3-comfy</code>）；FreeVideo（8189）专职出图，接口层不开放视频生成，保留为图片主路。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
-      <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。遗留边界：出片引擎真正渲染、预载视频模型占满显存时，守护会卸载本地大脑；此时要继续对话/调节点需切云端大脑，或等出片结束、引擎空闲满 20 秒本地模型自动回拉。引擎待机在线但未出片不再一直压着大脑（空闲回拉已接入）。</li>
+      <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。<b>2026-12-25 更新</b>：出片段落由 OpenTV 主动让位大模型、出完立刻回拉，并在让位期间对本地文本路由做重试，因此「出片时对话被截断」已不再发生；显存守护误判（把大模型自己的显存当成引擎忙）也已修掉，不再反复互踢。</li>
       <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
       <li>后续代码改动：沿用当前本地链路，改动后跑类型检查并提交到个人 fork。</li>
     </ul>

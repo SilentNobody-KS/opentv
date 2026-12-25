@@ -141,6 +141,104 @@ function butlerServiceId(engine: string, notes?: string): string | undefined {
   return map[engine];
 }
 
+/**
+ * VRAM handoff between the local chat model (llama.cpp) and the render engine.
+ * Opt-in per channel via notes `vram=swap; llmurl=http://127.0.0.1:8080`.
+ * 12 GB cards cannot hold Qwen3.6-35B and a MiniMax H3 video graph at once,
+ * so the chat model is unloaded before a render and pulled back afterwards.
+ */
+const BUTLER_LLAMA_SERVICE_ID = 'llama';
+const DEFAULT_LOCAL_LLM_URL = 'http://127.0.0.1:8080';
+const VRAM_RELEASE_TIMEOUT_MS = 60_000;
+const VRAM_RESTORE_TIMEOUT_MS = 300_000;
+
+async function butlerCall(id: string, action: 'start' | 'stop', signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(`${BUTLER_URL}/api/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, action }),
+      signal: withTimeout(signal, 10_000),
+    });
+    return res.ok;
+  } catch {
+    // fail-open: a missing butler must not break renders that can already run.
+    return false;
+  }
+}
+
+async function localModelOnline(llmUrl: string, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(`${llmUrl.replace(/\/+$/, '')}/v1/models`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: withTimeout(signal, 3_000),
+    });
+    return res.ok;
+  } catch {
+    // fail-open: an unreachable model server reads as "not loaded".
+    return false;
+  }
+}
+
+async function freeComfyMemory(
+  baseUrl: string,
+  apiKey: string | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
+  try {
+    await fetch(`${baseUrl}/free`, {
+      method: 'POST',
+      headers: buildAuthHeaders(apiKey, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+      signal: withTimeout(signal, 20_000),
+    });
+  } catch {
+    // fail-open: memory release after a finished render is best effort.
+  }
+}
+
+async function releaseVramForRender(
+  llmUrl: string,
+  signal?: AbortSignal,
+  onProgress?: (status: string) => void | Promise<void>,
+): Promise<void> {
+  if (!(await localModelOnline(llmUrl, signal))) return;
+  await onProgress?.('Rendering needs the GPU: unloading the local chat model first...');
+  await butlerCall(BUTLER_LLAMA_SERVICE_ID, 'stop', signal);
+  const deadline = Date.now() + VRAM_RELEASE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (!(await localModelOnline(llmUrl, signal))) return;
+    await delay(1_000, undefined, { signal });
+  }
+  throw new Error(
+    'The local chat model is still holding VRAM; stop it before starting a local render.',
+  );
+}
+
+async function restoreVramAfterRender(
+  baseUrl: string,
+  apiKey: string | undefined,
+  llmUrl: string,
+  signal?: AbortSignal,
+  onProgress?: (status: string) => void | Promise<void>,
+): Promise<void> {
+  await freeComfyMemory(baseUrl, apiKey, signal);
+  if (await localModelOnline(llmUrl, signal)) return;
+  await onProgress?.('Render done, reloading the local chat model...');
+  const started = await butlerCall(BUTLER_LLAMA_SERVICE_ID, 'start', signal);
+  if (!started) return;
+  const deadline = Date.now() + VRAM_RESTORE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await delay(3_000, undefined, { signal });
+    if (await localModelOnline(llmUrl, signal)) {
+      await onProgress?.('Local chat model is back online');
+      return;
+    }
+  }
+  await onProgress?.('Local chat model did not come back in time; restart it from the butler console.');
+}
+
 async function probeEngineReady(
   baseUrl: string,
   apiKey?: string,
@@ -505,13 +603,25 @@ async function uploadComfyImage(
   return json.subfolder ? `${json.subfolder}/${json.name}` : json.name;
 }
 
-async function loadCustomWorkflowTemplate(vars: Record<string, string | number>): Promise<Record<string, unknown> | null> {
-  const spec = process.env.OPENTV_LOCAL_H3_WORKFLOW?.trim();
+/**
+ * Load a user-provided /prompt graph template and substitute {{PLACEHOLDER}} tokens.
+ * Template source: channel notes `workflow=<path|inline-json>`, then OPENTV_LOCAL_H3_WORKFLOW.
+ */
+async function loadCustomWorkflowTemplate(
+  vars: Record<string, string | number>,
+  templatePath?: string,
+): Promise<Record<string, unknown> | null> {
+  const spec = templatePath?.trim() || process.env.OPENTV_LOCAL_H3_WORKFLOW?.trim();
   if (!spec) return null;
 
   let rawText = spec;
-  if (!spec.startsWith('{') && existsSync(spec)) {
-    rawText = await readFile(spec, 'utf8');
+  if (!spec.startsWith('{')) {
+    const candidates = [spec, path.resolve(spec)];
+    const found = candidates.find((candidate) => existsSync(candidate));
+    if (!found) {
+      throw new Error(`Local video workflow template not found: ${spec}`);
+    }
+    rawText = await readFile(found, 'utf8');
   }
 
   let substituted = rawText;
@@ -523,9 +633,42 @@ async function loadCustomWorkflowTemplate(vars: Record<string, string | number>)
   return JSON.parse(substituted) as Record<string, unknown>;
 }
 
+/**
+ * Drop LoadImage nodes whose source medium was not provided (no first frame, no
+ * reference image) together with every input edge pointing at them, so a single
+ * template can serve text-to-video, image-to-video and first/last-frame runs.
+ */
+function pruneUnboundLoadImages(graph: Record<string, unknown>): void {
+  const dead = new Set<string>();
+  for (const [id, node] of Object.entries(graph)) {
+    const typed = node as { class_type?: string; inputs?: Record<string, unknown> } | null;
+    if (typed?.class_type !== 'LoadImage') continue;
+    const image = typed.inputs?.image;
+    if (typeof image !== 'string' || image.trim() === '') dead.add(id);
+  }
+  if (dead.size === 0) return;
+  for (const id of dead) delete graph[id];
+  for (const node of Object.values(graph)) {
+    const inputs = (node as { inputs?: Record<string, unknown> } | null)?.inputs;
+    if (!inputs) continue;
+    for (const [key, value] of Object.entries(inputs)) {
+      if (Array.isArray(value) && typeof value[0] === 'string' && dead.has(value[0])) {
+        delete inputs[key];
+      }
+    }
+  }
+}
+
+// MiniMax H3 graphs require multiples of 32 on both axes.
+function snapToH3Grid(value: number): number {
+  return Math.max(256, Math.round(value / 32) * 32);
+}
+
 async function buildComfyVideoWorkflow(opts: {
   baseUrl: string;
   apiKey?: string;
+  notes?: string;
+  templatePath?: string;
   model: string;
   prompt: string;
   width: number;
@@ -538,19 +681,26 @@ async function buildComfyVideoWorkflow(opts: {
   refImageNames: string[];
   signal?: AbortSignal;
 }): Promise<Record<string, unknown>> {
-  const custom = await loadCustomWorkflowTemplate({
-    PROMPT: opts.prompt,
-    MODEL: opts.model,
-    WIDTH: opts.width,
-    HEIGHT: opts.height,
-    FRAMES: opts.frames,
-    FPS: opts.fps,
-    SEED: opts.seed,
-    FIRST_FRAME: opts.firstFrameName || '',
-    LAST_FRAME: opts.lastFrameName || '',
-    REF_IMAGE_1: opts.refImageNames[0] || '',
-  });
-  if (custom) return custom;
+  const custom = await loadCustomWorkflowTemplate(
+    {
+      PROMPT: opts.prompt,
+      MODEL: opts.model,
+      WIDTH: snapToH3Grid(opts.width),
+      HEIGHT: snapToH3Grid(opts.height),
+      FRAMES: opts.frames,
+      FPS: opts.fps,
+      SECONDS: Math.round((opts.frames / (opts.fps || 24)) * 100) / 100,
+      SEED: opts.seed,
+      FIRST_FRAME: opts.firstFrameName || '',
+      LAST_FRAME: opts.lastFrameName || '',
+      REF_IMAGE_1: opts.refImageNames[0] || '',
+    },
+    opts.templatePath,
+  );
+  if (custom) {
+    pruneUnboundLoadImages(custom);
+    return custom;
+  }
 
   // Probe /object_info softly to adapt to FreeVideo custom nodes if registered
   let objectInfoKeys: string[] = [];
@@ -1135,54 +1285,73 @@ export async function generateLocalVideo(
 
   // ComfyUI / FreeVideo adapter
   const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
+  const notes = parseNotesMap(opts.notes);
+  const llmUrl = notes.llmurl || DEFAULT_LOCAL_LLM_URL;
+  const swapVram = notes.vram === 'swap';
+  const templatePath = notes.workflow;
   await ensureLocalEngineStarted(engine, baseUrl, opts.notes, opts.apiKey, opts.signal, opts.onProgress);
-  const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
-  const fps = 24;
-  const frames = Math.max(24, Math.round((opts.duration ?? 5) * fps));
-  const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
-
-  let firstFrameName: string | undefined;
-  let lastFrameName: string | undefined;
-  const refImageNames: string[] = [];
-
-  if (opts.image) {
-    await opts.onProgress?.('Uploading first frame to local server...');
-    firstFrameName = await uploadComfyImage(baseUrl, opts.apiKey, opts.image, 'first_frame.png', opts.signal);
+  if (swapVram) {
+    await releaseVramForRender(llmUrl, opts.signal, opts.onProgress);
   }
-  if (opts.lastImage) {
-    await opts.onProgress?.('Uploading last frame to local server...');
-    lastFrameName = await uploadComfyImage(baseUrl, opts.apiKey, opts.lastImage, 'last_frame.png', opts.signal);
-  }
-  for (let i = 0; i < (opts.referenceImages?.length ?? 0); i++) {
-    const ref = opts.referenceImages![i];
-    const uploaded = await uploadComfyImage(baseUrl, opts.apiKey, ref, `ref_${i + 1}.png`, opts.signal);
-    refImageNames.push(uploaded);
-  }
+  try {
+    const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
+    const fps = 24;
+    const frames = Math.max(24, Math.round((opts.duration ?? 5) * fps));
+    const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
 
-  const workflow = await buildComfyVideoWorkflow({
-    baseUrl,
-    apiKey: opts.apiKey,
-    model: opts.model,
-    prompt: opts.prompt,
-    width,
-    height,
-    frames,
-    fps,
-    seed,
-    firstFrameName,
-    lastFrameName,
-    refImageNames,
-    signal: opts.signal,
-  });
+    let firstFrameName: string | undefined;
+    let lastFrameName: string | undefined;
+    const refImageNames: string[] = [];
 
-  return runComfyPromptAndDownload({
-    baseUrl,
-    apiKey: opts.apiKey,
-    workflow,
-    preferImages: false,
-    signal: opts.signal,
-    onProgress: opts.onProgress,
-  });
+    if (opts.image) {
+      await opts.onProgress?.('Uploading first frame to local server...');
+      firstFrameName = await uploadComfyImage(baseUrl, opts.apiKey, opts.image, 'first_frame.png', opts.signal);
+    }
+    if (opts.lastImage) {
+      await opts.onProgress?.('Uploading last frame to local server...');
+      lastFrameName = await uploadComfyImage(baseUrl, opts.apiKey, opts.lastImage, 'last_frame.png', opts.signal);
+    }
+    for (let i = 0; i < (opts.referenceImages?.length ?? 0); i++) {
+      const ref = opts.referenceImages![i];
+      const uploaded = await uploadComfyImage(baseUrl, opts.apiKey, ref, `ref_${i + 1}.png`, opts.signal);
+      refImageNames.push(uploaded);
+    }
+
+    const workflow = await buildComfyVideoWorkflow({
+      baseUrl,
+      apiKey: opts.apiKey,
+      notes: opts.notes,
+      templatePath,
+      model: opts.model,
+      prompt: opts.prompt,
+      width,
+      height,
+      frames,
+      fps,
+      seed,
+      firstFrameName,
+      lastFrameName,
+      refImageNames,
+      signal: opts.signal,
+    });
+
+    return await runComfyPromptAndDownload({
+      baseUrl,
+      apiKey: opts.apiKey,
+      workflow,
+      preferImages: false,
+      signal: opts.signal,
+      onProgress: opts.onProgress,
+    });
+  } finally {
+    if (swapVram) {
+      try {
+        await restoreVramAfterRender(baseUrl, opts.apiKey, llmUrl, opts.signal, opts.onProgress);
+      } catch {
+        // fail-open: the render result must still reach the caller when the model restart is slow.
+      }
+    }
+  }
 }
 
 // FreeVideo private image generation protocol (not a standard ComfyUI /prompt node):

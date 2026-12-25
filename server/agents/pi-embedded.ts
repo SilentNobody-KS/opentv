@@ -38,6 +38,12 @@ function isLocalTextRoute(providerId: string | undefined, baseUrl: string): bool
   return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl);
 }
 
+/**
+ * A local chat model is unloaded while a render uses the GPU and reloaded right
+ * after, so a continuation can arrive before it answers again. Wait for the local
+ * route to come back instead of failing the whole turn.
+ */
+
 /** Text that stands in for a tool call the model never actually made. */
 const PRINTS_CALL = /<tool_code>|<tool_call>|^\s*print\(\s*[\w.]+\s*\(|^\s*(?:opentv_\w+|(?:read|get|list|create|run|write|add|run)_\w+)\s*\(/im;
 
@@ -318,7 +324,24 @@ async function executeTurn(turn: PiTurn): Promise<void> {
           // fail-open: an opaque body must not break the turn; it is sent unchanged.
         }
       }
-      const response = await fetch(input, { ...init, body, headers, redirect: 'error' });
+      // A local model is unloaded while a render owns the GPU and reloaded right after,
+      // so a continuation can land on a closed port. Retry it instead of failing the turn.
+      const localRoute = isLocalTextRoute(source.providerId, baseUrl);
+      const attempts = localRoute ? 40 : 1;
+      let response: Response | undefined;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < attempts && !response; attempt++) {
+        try {
+          response = await fetch(input, { ...init, body, headers, redirect: 'error' });
+        } catch (error) {
+          lastError = error;
+          if (!localRoute || signal.aborted) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+        }
+      }
+      if (!response) {
+        throw lastError instanceof Error ? lastError : new AgentTurnError('model_unavailable', 'Model request failed.');
+      }
       if (!response.ok) {
         failure = await responseError(response, source.id === 'opentv-vela');
         if (source.id === 'opentv-vela') failure.linkStatus = response.status;
