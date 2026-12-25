@@ -54,7 +54,7 @@
     <h1>OpenTV 本地模型链路总览</h1>
     <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
-      <span class="chip">更新时间：2026-12-24</span>
+      <span class="chip">更新时间：2026-12-25</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
       <span class="chip">作品目录：D:\OpenTVProjects</span>
     </div>
@@ -301,6 +301,30 @@
         <tr><td>思考链</td><td>1200 token 推理、正文空</td><td>0 条推理，直接出正文</td></tr>
       </table>
       <div class="row" style="margin-top:12px"><span class="lab">·</span>校验：后端类型检查、lint、离线测试（智能体嵌入 47 条）全部通过；后端已重启生效。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补五、小模型裁判分流"失效"根治（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row"><span class="lab">①</span>昨天做好的「裁判判轻重、轻任务走本地、重任务走云端」机制，今天完全不生效——不管问什么，全程都由本地模型回答。</div>
+      <h3 style="margin-top:12px">根因（两层，第二层是接上后才暴露的）</h3>
+      <div class="row"><span class="lab">①</span><b>裁判只写在原生循环里，主链路根本没调用</b>：<code>classifyTaskTier</code> 只被 <code>runNativeTurn</code> 调用，而对话框默认走的是另一条主链路（Pi 循环），它直接拿会话模型发请求，全程不做分级。只要没人手动切回原生循环，裁判形同虚设。</div>
+      <div class="row"><span class="lab">②</span><b>分流成功后又被"换模型守卫"挡下</b>：分级接进主链路后，重任务确实切到了云端，但 4 秒即失败、报「Model request failed.」。底层真实错误是 <code>SessionProviderMismatchError</code>（"Select the new model and open a blank conversation before sending."）——一轮对话中途换通道会撞上会话通道绑定校验。原生循环里本来就有放行（<code>authorizeText: routedToCloud ? undefined : …</code>），主链路漏了。</div>
+      <h3 style="margin-top:12px">修复（<code>server/agents/runtime.ts</code> · <code>server/agents/model-router.ts</code>）</h3>
+      <div class="row"><span class="lab">✓</span><b>分级接进主链路</b>：仅在「用户没 @ 指定模型、没手动切渠道、会话停在本地默认档」时接管，判为重任务才改请求模型，并在状态栏显示一行「routed to 渠道 · 模型」。</div>
+      <div class="row"><span class="lab">✓</span><b>分流轮跳过通道绑定校验</b>（与原生循环同口径），请求不再被守卫拦死。</div>
+      <div class="row"><span class="lab">✓</span><b>分流只对当前这一轮生效</b>：轮次结束（无论成败）都把会话模型还原成本地，避免一次重任务把整条会话永久钉在云端。</div>
+      <div class="row"><span class="lab">✓</span><b>重档先指向与裁判同一条通道</b>：实测 DeepSeek 走这条主链路同样被上述守卫拦，且免费优先原则下不宜自动烧付费 token；重档现走 claude-sonnet（同一免费网关），要用 DeepSeek 时 @ 指定即可。</div>
+      <h3 style="margin-top:12px">实测结果（47 节点画布 · 同一条会话连续两轮）</h3>
+      <table>
+        <tr><th>轮次</th><th>实际执行模型</th><th>耗时</th><th>结果</th></tr>
+        <tr><td>「这个画布一共有多少个节点？」</td><td>本地 qwen36-vl</td><td>4 秒</td><td>正确答「47 个节点」</td></tr>
+        <tr><td>「通读画布，写一份完整分镜脚本」</td><td>云端 claude-sonnet（已分流）</td><td>128 秒</td><td>2195 字完整分镜（含各段镜头表与成片时长）</td></tr>
+        <tr><td>紧接追问「第一个镜头是什么？」</td><td>回到本地 qwen36-vl</td><td>15 秒</td><td>正确指出 image-node-3 与提示词，会话未被钉在云端</td></tr>
+      </table>
+      <div class="row" style="margin-top:12px"><span class="lab">·</span>校验：类型检查 0 错误、静态检查 0 警告、分流单测 6 条全过；后端已重启生效；提交 <code>e43b79d</code> 已推送远端。</div>
     </div>
   </section>
 
