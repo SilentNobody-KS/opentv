@@ -2599,18 +2599,31 @@ ${choiceHint}
               ? '720p'
               : undefined;
         // A text node created by create_canvas_node defaults to inference so routing treats it as LLM text.
-        const requestedModel =
+        let requestedModel =
           typeof args.model === 'string' && args.model
             ? typeof args.providerId === 'string' ? args.model : resolveModelAlias(args.model)
             : type === 'text'
               ? DEFAULT_MODEL_BY_MODALITY.text
               : undefined;
+        let requestedProviderId = typeof args.providerId === 'string' ? args.providerId : undefined;
+        // An image or video node created without a model used to fall back to the account default,
+        // which on a machine with no account key ends as "no available model". Prefer the local
+        // free engine when the user has one enabled, so the node is runnable right away.
+        if (!requestedModel && !requestedProviderId && (type === 'image' || type === 'video')) {
+          const local = (await this.providers.listProviders()).find(entry => entry.enabled &&
+            entry.kind === 'local-video' &&
+            Boolean((type === 'image' ? entry.defaultImageModel : entry.defaultVideoModel)?.trim()));
+          if (local) {
+            requestedModel = (type === 'image' ? local.defaultImageModel : local.defaultVideoModel)!.trim();
+            requestedProviderId = local.id;
+          }
+        }
         const routing = await loadGraphModels(this.providers, [{ ...args, type, model: requestedModel }]);
         const binding = await this.providers.resolveNodeModelBinding({
           graphMedia: routing?.select,
           nodeType: type,
           model: requestedModel,
-          providerId: typeof args.providerId === 'string' ? args.providerId : undefined,
+          providerId: requestedProviderId,
           mode: typeof args.mode === 'string' ? args.mode : undefined,
           audioTrackKind: audioTrackForBinding(args),
           aspectRatio: requestedAspectRatio,
@@ -2625,7 +2638,7 @@ ${choiceHint}
           dialogueText: typeof args.dialogueText === 'string' ? args.dialogueText : undefined,
           ...(type === 'audio' ? voiceFields(args) : {}),
           ...(requestedModel ? { model: requestedModel } : {}),
-          ...(typeof args.providerId === 'string' ? { providerId: args.providerId } : {}),
+          ...(requestedProviderId ? { providerId: requestedProviderId } : {}),
           ...(typeof args.mode === 'string' ? { mode: args.mode as any } : {}),
           ...(typeof args.audioTrackKind === 'string'
             ? { audioTrackKind: args.audioTrackKind as 'voiceover' | 'bgm' | 'sfx' }
