@@ -1,0 +1,43 @@
+import type { OpenTvToolContext } from './pi-contract.ts';
+
+// Nodes that produce media, i.e. the ones a run actually costs time or credits for.
+const mediaNodeTypes = new Set(['image', 'video', 'audio']);
+const runTools = new Set(['opentv_run_node', 'opentv_run_workflow']);
+
+type CanvasNodes = { nodes: Array<{ id: string; type: string; data?: Record<string, unknown> }> };
+type ProviderList = { listProviders(): Promise<Array<{ id: string; enabled?: boolean; kind?: string }>> };
+type CanvasStore = { getCanvas(projectId: string, canvasId: string): Promise<CanvasNodes> };
+
+// The Pi loop registers MCP tool names, so a bare name in the prose prompt never resolves
+// there. Kept out of runtime.ts to hold that file under its size budget.
+export const EXECUTION_TOOL_HINT = 'Registered execution tools in this session: `opentv_run_node`, `opentv_run_workflow` (pass nodeIds, or all:true for the whole canvas), `opentv_stitch_video`, `opentv_get_job` / `opentv_list_jobs`. Use these exact registered names instead of the bare names mentioned above. Run tools block until the job finishes, and each run rewrites the canvas revision, so never issue two run calls in parallel: await one before starting the next, or issue a single `opentv_run_workflow` with the full nodeIds list and concurrency 1. After the media nodes are done, call `opentv_stitch_video` so the user gets a finished clip without touching the UI. '
+  + 'Video wiring: feed an image into a video node with `targetHandle` `first_frame` (`last_frame` only for a first-last-frame run); a `ref_image` edge alone fails with `video_i2v_missing_first_frame`. On the local FreeVideo engine set mode `image-to-video` with model `local/minimax-h3-fl2va`; never pick `local/minimax-h3-ref2va` there, because the workflow it builds needs a LoadImage node FreeVideo does not provide. Rewire with `opentv_disconnect_nodes` and `opentv_connect_nodes` instead of deleting nodes. '
+  + 'Canvas edits (connect, disconnect, stage, prompt, model) never need approval, so do not stop to ask the user about them; only run, stitch and export reach the execution layer.';
+
+/**
+ * Decides whether a run only touches local, free engines. A turn that already runs in
+ * auto-approve mode then skips the confirmation it would otherwise stop at, while any
+ * cloud or paid node keeps the gate.
+ */
+export function localFreeRunCheck(
+  providers: ProviderList, store: CanvasStore, projectId: string, canvasId: string,
+): NonNullable<OpenTvToolContext['isLocalFreeRun']> {
+  return async (name, args) => {
+    if (!runTools.has(name)) return false;
+    const locals = new Set((await providers.listProviders())
+      .filter(provider => provider.enabled && provider.kind === 'local-video').map(provider => provider.id));
+    if (!locals.size) return false;
+    const mediaNodes = (await store.getCanvas(projectId, canvasId)).nodes.filter(node => mediaNodeTypes.has(node.type));
+    const wanted = name === 'opentv_run_node'
+      ? [String(args.nodeId ?? '')]
+      : Array.isArray(args.nodeIds) ? args.nodeIds.map(String)
+        : args.all === true ? mediaNodes.map(node => node.id) : [];
+    const targets = mediaNodes.filter(node => wanted.includes(node.id));
+    if (!targets.length || targets.length !== (name === 'opentv_run_node' ? 1 : wanted.length)) return false;
+    return targets.every(node => {
+      const providerId = typeof node.data?.providerId === 'string' ? node.data.providerId : '';
+      const model = typeof node.data?.model === 'string' ? node.data.model : '';
+      return (providerId !== '' && locals.has(providerId)) || model.startsWith('local/');
+    });
+  };
+}

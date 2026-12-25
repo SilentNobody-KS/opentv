@@ -1,5 +1,6 @@
 import { BRAND } from '../../shared/brand.ts';
 import { codexBearer, registerTurn, turnEnvironment, turnHeaders } from '../local-auth.ts';
+import { EXECUTION_TOOL_HINT, localFreeRunCheck } from './pi-run-policy.ts';
 import { buildExternalAgentEnv } from './environment.ts';
 import { runCommand, spawnManaged as spawn, stopChild } from '../child-processes.ts';
 import { currentTextTarget, describeTextTarget, type TextRoute } from './text-target.ts';
@@ -2124,8 +2125,8 @@ export class AgentRuntime {
         ? '当前为【方案规划模式】：请先调用 `update_plan` 制定清晰的分步骤制作计划，再用简洁的 Markdown 和一个结构化 `opentv-choice-card` 选择卡逐步引导用户确认方向，暂不直接修改画布或生成高费用媒体。'
         : mode === 'canvas-only'
           ? '当前为【仅搭建画布模式】：先调用 `update_plan` 拆解步骤，再创建并连接节点、写入提示词和人物设定，不要触发耗费积分的云端视频/图片生成执行。'
-          : '当前为【全自动执行模式】：对于多步骤创作任务，请先调用 `update_plan` 拆解清晰步骤并在每阶段更新进度，然后按步骤分析剧本、创建或修改节点、建立连接，并调用 `run_node` / `run_workflow` / `stitch_video_clips` 端到端产出成片。';
-
+          : '当前为【全自动执行模式】：对于多步骤创作任务，请先调用 `update_plan` 拆解清晰步骤并在每阶段更新进度，然后按步骤分析剧本、创建或修改节点、建立连接，并调用运行与拼接工具端到端产出成片。';
+    const execHint = toolMode === 'mcp' ? EXECUTION_TOOL_HINT : '';
     const choiceHint = `如果需要向用户确认制作方向（画风/比例/模型/分镜数量/配音方案），请先用 1 句简短引语说明，并在回复末尾输出**唯一一个**交互式选择卡（建议 1–3 组、每组 2–4 个选项、每组预选 1 个推荐默认项，UI 会按步骤引导用户逐项确认）：
 \`\`\`opentv-choice-card
 {
@@ -2151,6 +2152,7 @@ export class AgentRuntime {
     const systemPrompt = `你是 ${BRAND.displayName} Super Agent（AI 短片、漫剧与创意视频导演系统）。
 ${TURN_GUIDANCE}
 ${modeHint}
+${execHint}
 按需读取项目或具体节点详情。
 
 模型渠道路由规范:
@@ -5401,6 +5403,7 @@ ${choiceHint}
               return true;
             },
             rememberDeletion: (before, nodeId) => this.rememberDeletion(session, before, nodeId),
+            isLocalFreeRun: localFreeRunCheck(this.providers, this.projectStore, projectId, canvas.id),
           },
           });
         } finally {

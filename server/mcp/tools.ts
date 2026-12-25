@@ -1974,6 +1974,19 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         }
       }
 
+      // Media nodes built without an explicit model used to fall back to the account
+      // default, which is unrunnable on a machine with no account key. Prefer the local
+      // free engine when one is enabled, so a freshly built graph can run right away.
+      const localMedia = (await deps.providers.listProviders()).find(entry => entry.enabled &&
+        entry.kind === 'local-video' &&
+        Boolean((entry.defaultImageModel ?? '').trim() || (entry.defaultVideoModel ?? '').trim()));
+      const localDefaultModel = (nodeType: string | undefined): string | undefined => {
+        if (!localMedia) return undefined;
+        const preferred = nodeType === 'image' ? localMedia.defaultImageModel
+          : nodeType === 'video' ? localMedia.defaultVideoModel : undefined;
+        return preferred?.trim() || undefined;
+      };
+
       const resolvedBindings = await Promise.all(
         rawNodes.map((rawNode) => {
           const aliases = [
@@ -1991,21 +2004,24 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           const mergedData = (rawNode.data && typeof rawNode.data === 'object'
             ? rawNode.data
             : {}) as Record<string, unknown>;
+          const requestedModel = rawNode.model !== undefined
+            ? String(rawNode.model)
+            : typeof mergedData.model === 'string'
+              ? mergedData.model
+              : undefined;
+          const requestedProviderId = rawNode.providerId !== undefined
+            ? String(rawNode.providerId)
+            : typeof mergedData.providerId === 'string'
+              ? mergedData.providerId
+              : undefined;
+          const fallbackMedia = !requestedModel && !requestedProviderId
+            ? localDefaultModel(rawNode.type as string)
+            : undefined;
           return deps.providers.resolveNodeModelBinding({
             graphMedia: routing?.select,
             nodeType: rawNode.type as NodeType,
-            model:
-              rawNode.model !== undefined
-                ? String(rawNode.model)
-                : typeof mergedData.model === 'string'
-                  ? mergedData.model
-                  : undefined,
-            providerId:
-              rawNode.providerId !== undefined
-                ? String(rawNode.providerId)
-                : typeof mergedData.providerId === 'string'
-                  ? mergedData.providerId
-                  : undefined,
+            model: fallbackMedia ?? requestedModel,
+            providerId: fallbackMedia ? localMedia!.id : requestedProviderId,
             mode:
               rawNode.mode !== undefined
                 ? String(rawNode.mode)
@@ -2208,12 +2224,16 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       idempotencyKey: z.string().min(1).max(128).optional(),
     },
     handler: async (args, deps) => {
+      // An agent turn can run several nodes back to back. The turn's opening revision is stale
+      // after the first run commits, and a second parallel run would fail on that stale pin, so
+      // the turn keeps its scope (`authorizedNodeIds`) but takes the canvas revision at dispatch.
+      const turnOptions = deps.turn?.executionOptions(args.nodeId);
       const result = await deps.executor.runNode(
         String(args.projectId),
         args.canvasId,
         String(args.nodeId),
         {
-          ...(deps.turn?.executionOptions(args.nodeId) ?? {
+          ...(turnOptions ? { ...turnOptions, expectedRevision: undefined } : {
             guarded: true,
             expectedRevision: args.expectedRevision,
             idempotencyKey: args.idempotencyKey,
@@ -2269,13 +2289,15 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         args.canvasId,
         {
           ...parseWorkflowScope(args),
-          ...(deps.turn?.executionOptions() ?? {
-            guarded: true,
-            expectedRevision: args.expectedRevision,
-            idempotencyKey: args.idempotencyKey,
-            requiredProviderId: args.requiredProviderId,
-          }),
-          concurrency: args.concurrency,
+          ...(deps.turn
+            ? { ...deps.turn.executionOptions(), expectedRevision: undefined }
+            : {
+              guarded: true,
+              expectedRevision: args.expectedRevision,
+              idempotencyKey: args.idempotencyKey,
+              requiredProviderId: args.requiredProviderId,
+            }),
+          concurrency: args.concurrency ?? 1,
           stopOnError: args.stopOnError,
           canAccessProject: workflowAccess(deps, String(args.projectId)),
           conversationKey: deps.conversationKey,

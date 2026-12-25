@@ -69,7 +69,6 @@ export function requiresConfirmation(name: string, args: Record<string, unknown>
     case 'opentv_run_node':
     case 'opentv_run_workflow':
     case 'opentv_delete_node':
-    case 'opentv_disconnect_nodes':
     case 'opentv_extract_entities': return true;
     default: return false;
   }

@@ -136,10 +136,13 @@ export class ExecutionReceipt {
     if (await this.pendingJob() === prior) await this.release();
   }
 
-  async check(recoveringJobId?: string) {
+  // `orphaned` lets a caller drop a marker left by an earlier process: the job it names
+  // is unknown here, so nothing is still running and a free local rerun costs nothing.
+  async check(recoveringJobId?: string, orphaned?: (jobId: string) => boolean) {
     const pending = await this.pendingJob();
     if (pending && pending !== recoveringJobId) {
-      throw new Error(`Job ${pending} is running or its result is unknown. Check job and provider status. Do not retry automatically. After verification, regenerate manually in Studio.`);
+      if (orphaned?.(pending)) await this.release();
+      else throw new Error(`Job ${pending} is running or its result is unknown. Check job and provider status. Do not retry automatically. After verification, regenerate manually in Studio.`);
     }
     await this.checkCompleted();
   }
@@ -157,12 +160,12 @@ export class ExecutionReceipt {
     if (done) throw new Error(`Job ${done} already completed. Inspect the node output instead of repeating the request.`);
   }
 
-  async claim(jobId: string) {
+  async claim(jobId: string, orphaned?: (jobId: string) => boolean) {
     await mkdir(path.dirname(this.pending), { recursive: true });
     try {
       await writeFile(this.pending, jobId, { flag: 'wx', mode: 0o600 });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') await this.check();
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') await this.check(undefined, orphaned);
       throw error;
     }
     try {

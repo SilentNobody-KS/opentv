@@ -26,6 +26,8 @@ export interface OpenTvToolContext {
   rememberDeletion?(before: CanvasDocument, nodeId: string): void;
   recordResult?(name: string, result: unknown): void;
   confirm(request: ToolConfirmRequest): Promise<boolean>;
+  /** True when this run touches only local, free engines, so an auto-approve turn need not stop. */
+  isLocalFreeRun?(name: string, args: Record<string, unknown>): Promise<boolean>;
 }
 
 export type OpenTvToolContent =

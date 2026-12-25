@@ -329,6 +329,39 @@
   </section>
 
   <section>
+    <h2>三·补六、对话面板"零点击跑节点"打通 · 视频接口边界（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>目标</h3>
+      <div class="row"><span class="lab">①</span>不靠主 Agent 手工调接口、也不靠人在画布上点：右侧对话里的智能体自己建节点、自己接线、自己跑、自己拼成片。</div>
+      <h3 style="margin-top:12px">卡点与根因（逐个击破）</h3>
+      <table>
+        <tr><th>卡点</th><th>根因</th><th>处理</th></tr>
+        <tr><td>智能体建的图片节点全部报「账号没有可用的图片模型」</td><td>批量建节点时 <code>providerId</code>/<code>model</code> 留空，前端回落到 AtlasCloud 付费默认档，本机无 Key</td><td>批量入口与单建入口都补「空模型走已启用的本地免费引擎默认模型」</td></tr>
+        <tr><td>连续跑第二个节点必报 <code>Canvas revision conflict</code></td><td>一次回合开始时的 revision 被钉死在每次运行上，第一次跑完刷新了 revision，第二次必然过期</td><td>带智能体回合上下文时不再传 <code>expectedRevision</code>，作用域仍由授权节点集合约束</td></tr>
+        <tr><td>提示词里写的工具名调不到</td><td>提示词写裸名 <code>run_node</code>，实际注册的是 <code>opentv_run_node</code></td><td>提示词补注册名清单，并写明「run 会阻塞到完成、每次 run 改写 revision、绝不可并行」</td></tr>
+        <tr><td>权限设成自动，跑节点仍弹审批</td><td><code>requiresConfirmation()</code> 对 run 类工具无条件返回 true，与权限模式无关</td><td>自动放行模式下，凡目标节点全部落在本地免费引擎（<code>local/</code> 模型或 local-video 渠道）的 run 直接执行；收费/云端仍走审批</td></tr>
+        <tr><td>节点卡在「上一个任务还在跑，结果未知」</td><td>执行标记文件跨进程残留，或同进程内上一次失败没清标记，之后所有重跑都被判为"可能在跑"</td><td>标记自愈：同进程内状态为失败/取消的标记直接释放；跨进程遗留的标记仅对本地免费重跑释放，付费任务仍要求人工核对</td></tr>
+        <tr><td>要让智能体改接线时又弹审批</td><td><code>opentv_disconnect_nodes</code> 也被无条件要求确认</td><td>断线改为跟随权限模式（可撤销的画布编辑），删除节点仍保留确认</td></tr>
+      </table>
+      <h3 style="margin-top:12px">实测（同一画布 · 全程没有点过一次确认）</h3>
+      <table>
+        <tr><th>轮次</th><th>智能体动作</th><th>结果</th></tr>
+        <tr><td>连跑两个图片节点</td><td>自己调 <code>opentv_run_node</code>，串行两次</td><td>审批 0 次，两个节点 <code>completed</code>，产出 2720×1536 图片（<code>img-zhuang-female-1-cb2dee.jpg</code> 约 198 秒、<code>char-3215e3-1-0ad518.jpg</code>）</td></tr>
+        <tr><td>重跑上次卡死的节点</td><td>同在自动放行模式</td><td>标记自愈生效，正常出图 <code>img-zhuang-female-1-cb2dee.jpg</code>，不再报"结果未知"</td></tr>
+        <tr><td>建视频节点并修接线</td><td>自己断线、自己改 <code>first_frame</code>、自己把模型改成 <code>local/minimax-h3-fl2va</code>、模式 <code>image-to-video</code></td><td>接线正确落库；运行仍被 FreeVideo 服务端拒绝（见下）</td></tr>
+      </table>
+      <h3 style="margin-top:12px">视频这一步的真实边界（本次探明）</h3>
+      <div class="row"><span class="lab">①</span><b>FreeVideo（8189）能出图，但不能替 OpenTV 出视频。</b>它只暴露 <code>/prompt</code>、<code>/queue</code>、<code>/history</code>，没有 <code>/object_info</code>；OpenTV 生成的 ComfyUI 风格视频图被逐节点拒绝（<code>FreeVideo does not have LoadImage</code> / <code>MiniMaxH3Loader</code>）。</div>
+      <div class="row"><span class="lab">②</span><b>改用 FreeVideo 自家节点名也不通。</b>从安装目录示例工作流可确认它真正认的节点是 <code>FreeVideoGenerate</code> + <code>FreeVideoMedia</code>；直接按此投图，返回 <code>Invalid media selection</code>——它要求媒体选择必须由 FreeVideo 自己的页面发起，接口层不开放。</div>
+      <div class="row"><span class="lab">③</span><b>视频要走本机 ComfyUI 那条路。</b><code>D:\ComfyUI\ComfyUI-H3-V30\ComfyUI-V30minimax</code> 里已装 H3 相关节点（<code>MiniMaxH3Director</code> 系列、<code>ComfyUI-H3-Multishot</code>、<code>TE-Speed-MiniMaxH3</code>），但没有 OpenTV 内置图里的 <code>MiniMaxH3Loader</code>，所以需要按该 ComfyUI 的真实节点写一份自定义工作流模板再接入，而不是套用内置图。</div>
+      <h3 style="margin-top:12px">待办</h3>
+      <div class="row"><span class="lab">·</span>出视频改接 8188 ComfyUI：按 <code>MiniMaxH3Director</code> 真实节点结构写自定义工作流模板（<code>PROMPT / FIRST_FRAME / WIDTH / HEIGHT / FRAMES / FPS / SEED</code> 占位），并让「按需拉起、用完卸载」的显存互斥脚本覆盖它。</div>
+      <div class="row"><span class="lab">·</span>串片：两段视频就绪后由智能体调 <code>opentv_stitch_video</code> 落盘，形成"建项目→出图→出片→拼接"整条无人值守链路。</div>
+      <div class="row"><span class="lab">·</span>本轮代码改动：<code>server/agents/runtime.ts</code>（本地免费判定 + 视频接线提示词）、<code>server/agents/pi-embedded.ts</code>、<code>server/agents/pi-contract.ts</code>、<code>server/agents/turn-policy.ts</code>、<code>server/workflows/execution-guard.ts</code>、<code>server/workflows/executor.ts</code>；类型检查与静态检查均 0 问题。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>

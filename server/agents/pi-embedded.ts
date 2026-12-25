@@ -106,6 +106,8 @@ function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolCont
       if (issue) return deny(issue);
     }
     if (tool.prepare && !await tool.prepare(input, ctx, toolCallId)) return deny();
+    // A free local run costs nothing, so a turn already set to auto-approve must not stop for it.
+    if (!ctx.askBeforeExecution && tool.needsConfirm && await ctx.isLocalFreeRun?.(toolName, input)) return;
     if (!tool.needsConfirm || (!ctx.askBeforeExecution && !requiresConfirmation(toolName, input))) return;
     const explicit = !!ctx.authorized?.(toolName, input);
     const paid = mayUseCredits(toolName);
@@ -159,7 +161,11 @@ function customTool(tool: OpenTvAgentTool, { context, deps }: PiTurn): ToolDefin
         update?.({ content: [{ type: 'text', text }], details: {} });
       });
       const charge = context.takeCharge?.(callId);
-      if (mayUseCredits(tool.name) && charge?.tool !== tool.name) throw new Error('Missing charge approval');
+      const freeLocal = !charge && mayUseCredits(tool.name) &&
+        await context.isLocalFreeRun?.(tool.name, (args ?? {}) as Record<string, unknown>);
+      if (mayUseCredits(tool.name) && charge?.tool !== tool.name && !freeLocal) {
+        throw new Error('Missing charge approval');
+      }
       const result = await (charge ? activeCharge.run(charge, execute) : execute());
       if (result.canvasChanged) {
         const { projectId, canvasId } = context;

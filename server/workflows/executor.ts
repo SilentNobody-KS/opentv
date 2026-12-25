@@ -685,6 +685,20 @@ export class WorkflowExecutor {
     return this.jobs.get(jobId);
   }
 
+  // A receipt must never block a run that clearly is not in flight: a job that ended in an
+  // error left its marker behind, and a marker naming a job this process never created was
+  // left by an earlier process. Only the second case is limited to a free local rerun,
+  // because a paid job might still be running somewhere we cannot see.
+  private orphanedMarkerGuard(node: CanvasNode) {
+    const model = typeof node.data?.model === 'string' ? node.data.model : '';
+    const localFree = model.startsWith('local/');
+    return (jobId: string) => {
+      const job = this.jobs.get(jobId) ?? this.settled.get(jobId);
+      if (!job) return localFree;
+      return job.status === 'error' || job.status === 'cancelled';
+    };
+  }
+
   cancelJob(jobId: string): boolean {
     const job = this.jobs.get(jobId);
     if (!job || job.cancellable === false || (job.status !== 'queued' && job.status !== 'running')) {
@@ -2440,8 +2454,9 @@ export class WorkflowExecutor {
       if (!inputs) throw new NodeValidationError('Video order unavailable / 视频订单不可用');
       const { upstream, videoMode, firstFramePath, lastFramePath } = inputs;
       if (guarded) {
-        await receipt.check();
-        await receipt.claim(jobId);
+        const orphaned = this.orphanedMarkerGuard(effectiveNode);
+        await receipt.check(undefined, orphaned);
+        await receipt.claim(jobId, orphaned);
         claimed = true;
       }
       const initialVisualStatus: NodeStatus = deferVideoRunning ? 'queued' : 'running';
