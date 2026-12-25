@@ -1,0 +1,17 @@
+fix(agent): index the canvas before the result bound so the agent sees all nodes
+
+The 47-node canvas serializes to ~67KB, past the 24KB per-result bound, so the
+oversized-result preview cut the node array down to its first two. The agent then
+reasoned about a fraction of the canvas, paged through read_tool_result until the
+ten-step budget was gone, and the turn ended on the "no final summary" fallback.
+
+- server/mcp/tools.ts: replace the get_canvas payload with an index (counts by type
+  and status plus one line per node) before turn.progress.onToolResult runs, so the
+  whole canvas fits one result. opentv_get_node still returns a node in full.
+- server/agents/pi-embedded.ts: skip the local model thinking chain on local routes,
+  forbid emitting a call as text, and retry once when it does.
+- server/agents/runtime.ts: apply the same thinking switch to the direct, main-loop
+  and history-digest requests.
+
+Measured on the 47-node canvas with the local brain: 1 round, 28s, 20.7K tokens,
+no reasoning messages, correct counts (26 image / 20 video / 1 editor).

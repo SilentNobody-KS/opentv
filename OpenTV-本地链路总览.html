@@ -280,6 +280,31 @@
   </section>
 
   <section>
+    <h2>三·补四、对话反复「未收到最终总结」根治（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row"><span class="lab">①</span>同一条会话连续多次出现兜底文案，标注 16 秒 9 步、1 分 30 秒 12 步、3 万 token，还没收尾；个别轮次附带「读取画布执行失败」。</div>
+      <h3 style="margin-top:12px">根因（三条，均已核对源码与实测）</h3>
+      <div class="row"><span class="lab">①</span><b>本地大脑的思考链把预算烧光</b>：这个微调版模型开着思考链时会自己绕圈，19 秒、1200 token 全花在推理上，正文为空。已对本地渠道统一请求「不思考」（云端请求体不动）。</div>
+      <div class="row"><span class="lab">②</span><b>画布数据在传给模型前就被截残了</b>（最关键）：这座画布 47 个节点序列化约 67KB，超过单条工具结果的 24KB 上限，随后的瘦身逻辑把节点数组按 16/6/2/1 逐级砍，最后只剩 <b>2 个节点</b>。模型据此答题必然错，于是反复翻页重读、10 步上限被耗光，收不了尾。</div>
+      <div class="row"><span class="lab">③</span>本地模型有时把工具调用写成 <code>&lt;tool_code&gt;</code> 伪代码文本，等于没调用，整轮空转。</div>
+      <h3 style="margin-top:12px">修复</h3>
+      <div class="row"><span class="lab">✓</span><b>画布改成索引视图，且放在限长之前</b>：<code>server/mcp/tools.ts</code> 在结果瘦身之前就把读画布结果换成「权威统计 + 每节点一行」——总数、各类型数量、各状态数量、每节点 id/类型/标签，全画布一次看完，约 3KB 不再触发截断；要某节点细节仍用单节点读取。</div>
+      <div class="row"><span class="lab">✓</span><b>关掉本地思考链</b>：<code>server/agents/pi-embedded.ts</code> 只对本地渠道注入「不思考」参数；<code>server/agents/runtime.ts</code> 同步接到直连、主循环、历史摘要三处。</div>
+      <div class="row"><span class="lab">✓</span><b>伪代码兜底</b>：明确禁止把调用写成代码块，并在检测到伪调用时补一轮「请真的调用」，最多两次；仍不成就走兜底文案，绝不把伪代码当答案交付。</div>
+      <h3 style="margin-top:12px">实测结果（本地大脑 · 47 节点画布）</h3>
+      <table>
+        <tr><th>项</th><th>修复前</th><th>修复后</th></tr>
+        <tr><td>模型看到的节点数</td><td>2 / 47（被截断）</td><td>47 / 47（完整索引）</td></tr>
+        <tr><td>轮次与耗时</td><td>9～12 步后兜底，30K token</td><td>1 轮收尾，28 秒，20.7K token</td></tr>
+        <tr><td>结论准确性</td><td>答「只有 2 个视频节点」</td><td>答「47 节点：图片 26 / 视频 20 / 剪辑 1」，并正确概括整条 MV 流程</td></tr>
+        <tr><td>思考链</td><td>1200 token 推理、正文空</td><td>0 条推理，直接出正文</td></tr>
+      </table>
+      <div class="row" style="margin-top:12px"><span class="lab">·</span>校验：后端类型检查、lint、离线测试（智能体嵌入 47 条）全部通过；后端已重启生效。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>

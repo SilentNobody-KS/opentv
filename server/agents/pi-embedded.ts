@@ -26,6 +26,24 @@ import { requiresConfirmation } from './turn-policy.ts';
 import type { ProviderAdapterCallbacks } from './adapters.ts';
 import { classifyAgentTool, normalizeOpenTvToolName } from '../../shared/agent-utils.ts';
 import { createOpenTvAgentTools } from './pi-tools.ts';
+import { ROUTES } from './model-router.ts';
+
+/**
+ * True for the local llama.cpp routes. Their fine-tune loops inside its thinking chain,
+ * spends the whole per-step budget there, and returns an empty body, so the request asks
+ * the server to skip thinking. Cloud providers reject the field, hence the narrow scope.
+ */
+function isLocalTextRoute(providerId: string | undefined, baseUrl: string): boolean {
+  if (providerId && providerId === ROUTES.light.providerId) return true;
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl);
+}
+
+/** Text that stands in for a tool call the model never actually made. */
+const PRINTS_CALL = /<tool_code>|<tool_call>|^\s*print\(\s*[\w.]+\s*\(|^\s*(?:opentv_\w+|(?:read|get|list|create|run|write|add|run)_\w+)\s*\(/im;
+
+const REPAIR_PROMPT = 'Your previous reply printed a tool invocation as text and made no actual tool call, '
+  + 'so it produced no result. If a tool is needed, invoke it now through the function-calling channel. '
+  + 'Otherwise answer directly in plain prose, with no code block, no <tool_code>, no <tool_call> and no pseudo-code.';
 
 interface PiTurn {
   authorizeText: (route: import('./text-target.ts').TextRoute) => Promise<void>;
@@ -126,6 +144,7 @@ function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolCont
     async reload() {},
   };
 }
+
 
 function customTool(tool: OpenTvAgentTool, { context, deps }: PiTurn): ToolDefinition {
   return {
@@ -279,7 +298,21 @@ async function executeTurn(turn: PiTurn): Promise<void> {
       if (source.id === 'opentv-vela') {
         for (const [name, value] of Object.entries(amrHeaders(url))) headers.set(name, value);
       }
-      const response = await fetch(input, { ...init, headers, redirect: 'error' });
+      // Ask the local server to answer without its thinking chain. Measured here, the same
+      // prompt goes from 19s / 1200 reasoning tokens / empty body to 1s / 63 tokens / usable
+      // copy. Any other provider keeps its request body untouched.
+      let body = init?.body;
+      if (typeof body === 'string' && isLocalTextRoute(source.providerId, baseUrl)) {
+        try {
+          const payload = JSON.parse(body) as Record<string, unknown>;
+          const template = (payload.chat_template_kwargs ?? {}) as Record<string, unknown>;
+          payload.chat_template_kwargs = { ...template, enable_thinking: false };
+          body = JSON.stringify(payload);
+        } catch {
+          // fail-open: an opaque body must not break the turn; it is sent unchanged.
+        }
+      }
+      const response = await fetch(input, { ...init, body, headers, redirect: 'error' });
       if (!response.ok) {
         failure = await responseError(response, source.id === 'opentv-vela');
         if (source.id === 'opentv-vela') failure.linkStatus = response.status;
@@ -293,6 +326,9 @@ async function executeTurn(turn: PiTurn): Promise<void> {
   const director = OPENTV_MCP_RESOURCES.find((item) => item.name === 'opentv-director')!;
   const prompt = [turn.systemPrompt,
     'Use the registered opentv_ tool names. Local imports use project assetRelativePath only.',
+    // A local model can fall back to printing a call as text, which produces no tool
+    // result and ends the turn empty. Name the two shapes it must never emit.
+    'Call a tool only through the function-calling channel. Never emit <tool_code>, a python call, or a shell snippet instead of a real tool call, and never describe a call you did not make.',
     await director.read(deps)].filter(Boolean).join('\n\n');
   let updateError: Error | undefined;
   let updates = Promise.resolve();
@@ -406,6 +442,22 @@ async function executeTurn(turn: PiTurn): Promise<void> {
     await pi.prompt(turn.prompt, { expandPromptTemplates: false });
     await pi.waitForIdle();
     await updates;
+    // A small local model can print a tool invocation as text instead of making one, which
+    // yields no result and ends the turn empty. Ask for the real call, at most twice.
+    for (let round = 0; round < 2 && !signal.aborted; round++) {
+      if (updateError) throw updateError;
+      const printed = assistantMsg.content;
+      if (assistantMsg.toolCalls?.length || !PRINTS_CALL.test(printed)) break;
+      const before = printed.length;
+      await pi.prompt(REPAIR_PROMPT, { expandPromptTemplates: false });
+      await pi.waitForIdle();
+      await updates;
+      const retried = assistantMsg.content.slice(before).trim();
+      // Keep the retry only if it stopped describing a call it never made.
+      assistantMsg.content = retried && !PRINTS_CALL.test(retried) ? retried : '';
+      hasFinalText = Boolean(assistantMsg.content.trim()) ||
+        Boolean(assistantMsg.toolCalls?.some(call => call.status !== 'error'));
+    }
     if (updateError) throw updateError;
     if (reasoning && !signal.aborted) await callbacks.onReasoningComplete(reasoningId, reasoning);
     signal.throwIfAborted();

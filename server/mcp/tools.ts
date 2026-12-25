@@ -3655,6 +3655,50 @@ export function listMcpToolSchemas(scoped = false): Array<{
   }));
 }
 
+/**
+ * A real canvas serializes to tens of kilobytes, so the turn's oversized-result bound below
+ * would cut the node array down to a handful and the agent would reason about a fraction of
+ * the canvas. Replace the payload with an index before that bound runs: authoritative counts
+ * plus one line per node. opentv_get_node still returns a single node in full.
+ */
+function indexCanvasPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const canvas = payload.canvas as Record<string, unknown> | undefined;
+  const nodes = canvas?.nodes;
+  if (!canvas || !Array.isArray(nodes)) return payload;
+  const rows = nodes as Record<string, unknown>[];
+  const tally = (values: unknown[]) => values.reduce<Record<string, number>>((acc, value) => {
+    const key = String(value);
+    acc[key] = (acc[key] ?? 0) + 1;
+    return acc;
+  }, {});
+  const edges = Array.isArray(canvas.edges) ? canvas.edges : [];
+  return {
+    canvasRevision: payload.canvasRevision,
+    canvas: {
+      id: canvas.id,
+      name: canvas.name,
+      revision: canvas.revision,
+      summary: {
+        nodeCount: rows.length,
+        edgeCount: edges.length,
+        nodeTypes: tally(rows.map(row => row.type)),
+        nodeStatuses: tally(rows.map(row => (row.data as Record<string, unknown> | undefined)?.status ?? 'draft')),
+      },
+      nodes: rows.map(row => {
+        const data = (row.data ?? {}) as Record<string, unknown>;
+        const id = row.id;
+        const type = row.type;
+        return typeof data.label === 'string'
+          ? { id, type, label: data.label.slice(0, 20) }
+          : { id, type };
+      }),
+      edges: { total: edges.length },
+    },
+    canvasIndexNote: 'Index view. The counts and node list above cover the whole canvas; '
+      + "call opentv_get_node for one node's prompt, params, outputs and edges.",
+  };
+}
+
 export async function callOpenTvMcpTool(
   name: string,
   rawArgs: unknown,
@@ -3714,7 +3758,10 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
     const output = turn
       ? await turn.invoke(deps.projectStore, name.slice('opentv_'.length), parsed, run, id => deps.executor.getJob(id))
       : await run();
-    const result = turn && tool !== readTurnResult ? turn.progress.onToolResult(name, output, randomUUID()) : output;
+    const scoped = name === 'opentv_get_canvas'
+      ? indexCanvasPayload(output as Record<string, unknown>)
+      : output;
+    const result = turn && tool !== readTurnResult ? turn.progress.onToolResult(name, scoped, randomUUID()) : scoped;
     const project = output.project as { id?: string } | undefined;
     workId ??= project?.id;
     report('success');

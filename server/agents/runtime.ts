@@ -895,6 +895,19 @@ export function resolveNativeTurnMaxTokens(modelId: string): number {
   return 8192;
 }
 
+/**
+ * The local light route runs an "aggressive" fine-tune whose thinking chain loops on
+ * itself: it spends the whole per-step token budget re-checking its own answer and then
+ * returns an empty body or a half-written tool call. Measured on this machine, the same
+ * prompt went from 19s / 1200 reasoning tokens / empty body to 1s / 63 tokens / usable
+ * copy with thinking off. Cloud providers reject the flag, so only the local route gets it.
+ */
+export function localThinkingOff(
+  request: { providerId?: string },
+): { disableThinking: true } | Record<string, never> {
+  return request.providerId === ROUTES.light.providerId ? { disableThinking: true } : {};
+}
+
 export function isLengthTruncatedFinishReason(finishReason?: string): boolean {
   const norm = (finishReason || '').trim().toLowerCase();
   return norm === 'length' || norm === 'max_tokens' || norm === 'max_output_tokens';
@@ -3708,6 +3721,7 @@ ${choiceHint}
         conversationKey: conversationKey(session),
         ...request,
         requireExactProvider: true,
+        ...localThinkingOff(request),
         authorizeText: routedToCloud ? undefined : context.authorizeText,
         messages: [...history, ...continuation],
         tools,
@@ -5242,8 +5256,10 @@ ${choiceHint}
         }
         messages.push({ role: 'user', content: context.turn });
         if (input.singleReference) messages.push({ role: 'user', content: input.singleReference });
+        const directModel = agentModelRequest(turn.modelId);
         const result = await this.providers.generateText({
-          ...agentModelRequest(turn.modelId), requireExactProvider: true, authorizeText: context.authorizeText,
+          ...directModel, ...localThinkingOff(directModel),
+          requireExactProvider: true, authorizeText: context.authorizeText,
           beforeDispatch: context.guard.checkLogin,
           messages, signal: abortController.signal, stream: true,
           onDelta: delta => callbacks.onMessageDelta(messageId, delta),
@@ -5607,12 +5623,14 @@ ${choiceHint}
       try {
         const targetModel =
           session.agentId === NATIVE_AGENT_ID && session.modelId ? session.modelId : DEFAULT_MODEL_BY_MODALITY.text;
+        const digestModel = agentModelRequest(targetModel);
         const summaryRes = await this.providers.generateText({
           beforeDispatch: session.accountOwner ? async () => {
             if (nativeSessionOwner(await this.providers.getAgentSessionIdentity()) !== session.accountOwner) throw new SessionProviderMismatchError();
           } : undefined,
           conversationKey: conversationKey(session),
-          ...agentModelRequest(targetModel),
+          ...digestModel,
+          ...localThinkingOff(digestModel),
           ...(session.agentId === NATIVE_AGENT_ID ? { authorizeText: (route: TextRoute) => this.bindTextRoute(session, route, false) } : {}),
           requireExactProvider: true,
           temperature: 0.2,
