@@ -394,6 +394,51 @@
   </section>
 
   <section>
+    <h2>三·补八、后台不再重复开窗：一个服务一份，一个页面一个标签（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>现象</h3>
+      <div class="row"><span class="lab">①</span>桌面上同时挂着 11 个 FreeVideo 黑窗、12 个“本地大模型”黑窗，其中大部分写着“端口已被占用，请按任意键继续”；浏览器里也堆了十几个重复的 OpenTV / Free Claude Code 标签。</div>
+      <h3 style="margin-top:12px">根因</h3>
+      <div class="row"><span class="lab">①</span><b>脚本管家的「启动」不幂等。</b><code>POST /api/action {action:"start"}</code> 不管服务是否已经在跑，一律再起一份；被反复调用（智能体每次提交任务前探测、显存守护轮询、我手工点一次）就刷出一堆窗口，全都抢不到端口，卡在“请按任意键继续”。</div>
+      <div class="row"><span class="lab">②</span><b>显存守护把“正在加载”当成“没起来”。</b>llama 加载模型要几十秒才监听端口，守护每 15 秒一轮、看到端口没通就再拉起一份，于是又刷一串窗口。</div>
+      <h3 style="margin-top:12px">改法</h3>
+      <table>
+        <tr><th>位置</th><th>改动</th></tr>
+        <tr><td><code>D:\脚本管家\butler.py</code></td><td>启动动作改成幂等：端口已在监听 → 回“已在运行（端口 x），未重复启动”；启动器进程还活着 → 回“正在启动中”；同一条目 120 秒内只真正拉起一次。返回里带 <code>skipped: true</code>，调用方一眼看出没重复开。</td></tr>
+        <tr><td><code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code></td><td>回拉大模型前先看有没有 llama-server 进程、以及 180 秒内是否刚拉过；有就等它就绪，不再另起一份。</td></tr>
+        <tr><td>现场清理</td><td>关掉 20 个抢不到端口的重复启动器窗口，只留正在服务的那一份（FreeVideo 由它自己的启动器托管，大模型由管家的那一个窗口托管）。</td></tr>
+      </table>
+      <h3 style="margin-top:12px">页面规矩（以后照这个用）</h3>
+      <div class="row"><span class="lab">①</span><b>短剧画布台就一个地址</b>：右侧对话、画布、作品都在 <code>http://127.0.0.1:41730</code> 这一个标签里，刷新即可，不需要重开。</div>
+      <div class="row"><span class="lab">②</span><b>本页就是文档总入口</b>：链路、配置、排查记录、待办都在这一页，改完直接刷新，不另起页面。</div>
+      <div class="row"><span class="lab">③</span>后台服务全部走「脚本管家」一个入口看状态（已在跑的服务点启动只会提示“已在运行”，不会再开新窗）。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补九、FreeVideo 的 Agent 接口打通：出片改回 FreeVideo，比 ComfyUI 更快更清（2026-12-25 · 已落地）</h2>
+    <div class="trace">
+      <h3>之前为什么判它不通</h3>
+      <div class="row"><span class="lab">①</span>以前是拿 ComfyUI 那套 <code>/prompt</code>、<code>/object_info</code> 去打 FreeVideo，它只有自己的图片协议，<code>/object_info</code> 都没有，于是被判“接口锁死”。<b>这是判错了对象</b>：FreeVideo 另有专门的 Agent 接口，入口就是它页面提示的那个地址 <code>http://127.0.0.1:8189/freevideo/agent</code>，说明页 <code>/freevideo/agent/v1/connect</code>，契约 <code>/freevideo/agent/v1/openapi.json</code>，令牌在 <code>E:\FreeVideo\FreeVideo-comfyui\FreeVideo-engine\agent\token</code>。</div>
+      <h3 style="margin-top:12px">实测（同一台机器，同一段提示词）</h3>
+      <table>
+        <tr><th>路径</th><th>结果</th></tr>
+        <tr><td>FreeVideo Agent <code>POST /freevideo/agent/v1/jobs</code></td><td>1344×768 / 5.17 秒 / 1.38MB，<b>约 225 秒</b>（采样 136 秒，峰值显存 9.06GB），成片同时进 FreeVideo 的“作品”库</td></tr>
+        <tr><td>本机 ComfyUI 8188 导演台</td><td>864×480 / 5.17 秒 / 1.94MB，约 332 秒</td></tr>
+        <tr><td>出图（Agent <code>kind:"image"</code>）</td><td>1024×1024，约 55 秒；显存被大模型占着时会直接返回 <code>no_memory</code>，所以必须先让位</td></tr>
+      </table>
+      <h3 style="margin-top:12px">在 OpenTV 里怎么接的</h3>
+      <div class="row"><span class="lab">①</span>渠道 <b>FreeVideo 出片引擎（8189 · Agent 接口）</b>，备注 <code>engine=freevideo; api=agent; vram=swap; llmurl=http://127.0.0.1:8080; token=&lt;令牌路径&gt;</code>；新模型档 <code>local/minimax-h3-agent</code>（名「MiniMax H3 · FreeVideo Agent」），已设为<b>默认视频模型</b>。</div>
+      <div class="row"><span class="lab">②</span>提交前自动让位：停本地大模型 → 上传首帧/尾帧/参考图（<code>POST /media</code>，base64）→ <code>POST /jobs</code> → 轮询 <code>/jobs/&lt;id&gt;?wait=25</code>（进度实时写进节点状态）→ 带令牌下载成片 → <code>POST /gpu/release</code> 释放 FreeVideo 显存 → 把本地大模型拉回。全程一句话驱动，不点画布。</div>
+      <div class="row"><span class="lab">③</span>ComfyUI 8188 那条链路保留作备选（换模型档即可），两条都不花钱。</div>
+      <h3 style="margin-top:12px">边界</h3>
+      <div class="row"><span class="lab">①</span>FreeVideo 要独占显卡：大模型占着 11GB 时提交会立刻 <code>no_memory</code>，所以必须靠 <code>vram=swap</code> 让位；也让位期间不要并发点出图。</div>
+      <div class="row"><span class="lab">②</span>单条最长可到 60 秒（<code>seconds</code> 上限 7200 但受 <code>single_max_frames</code> 约束），更长的剧情按段出再拼，或用它的多镜头影片接口。</div>
+      <div class="row"><span class="lab">③</span>成片除了进 OpenTV 的 <code>assets/videos</code>，也会留在 FreeVideo 的“作品”里，两边都能看。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -675,13 +720,13 @@
   <section>
     <h2>五、待办清单</h2>
     <ul>
-      <li>出片实测：<b>已闭环（2026-12-25）</b>——视频改走本机 ComfyUI（8188）导演台模板，对话栏一句话跑完「出视频 → 拼接成片」，成片 <code>assets/videos/final.mp4</code> 10.39 秒 / 1280×720，详见「三·补七」。480p / 5 秒一段约 5~6 分钟，720P 以上在 12G 卡上仍要留意显存峰值。</li>
+      <li>出片实测：<b>已闭环（2026-12-25）</b>——对话栏一句话跑完「出视频 → 拼接成片」，成片 <code>assets/videos/final.mp4</code> 10.39 秒 / 1280×720；当天又把视频主路切到 FreeVideo Agent 接口（更快、分辨率更高），详见「三·补七」「三·补九」。720p 以上在 12G 卡上仍要留意显存峰值。</li>
       <li>出图链路已闭环：后端图片走 FreeVideo 私有协议。文生图走 <code>minimax-h3-image</code>，参考图换装走已挂载的 <code>qwen-image-2.1-turbo</code>，两条均 2K 实测成功、零成本。</li>
       <li>双参考图动作复刻（待在画布内复现最佳顺序）：本地 Qwen 可做形象保留 + 部分姿态跟随，非骨架级精确复刻；要在 OpenTV 内达到直连对照效果，需让动作上游节点排在形象上游节点之前（图片节点按上游节点在画布数组里的先后传图，非连线先后），prompt 写明「第一张=动作、第二张=形象」。逐帧级姿势一致仍需 ControlNet/OpenPose 工作流或云端姿态参考模型。</li>
       <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI（H3-V30，8188）升级核心已满足，补 Qwen 2.1 Fun ControlNet Union（约 7.5GB，含 Pose）+ DWpose 骨架权重，用 controlnet_aux 提骨架后搭工作流。缺口清单见第四节盘点。</li>
       <li>裸 ComfyUI 8188 接入待办：① 基座元数据已确认 qwen_image21 / Q6_K，待实跑确认非蒸馏；② ✓ 控制网 int8 补丁已下到 model_patches、DWPose/OpenPose 骨架权重现成；③ 拼最小工作流在 8188 实测姿态复刻（保人 + 定姿势）；④ 后端补图片工作流模板分支（视频已可用 OPENTV_LOCAL_H3_WORKFLOW 模板覆盖）；⑤ 需要时再补 OpenTV 提交任务自动拉起 8188 的联动。显存双模式守护已覆盖 8188，无需新增大模型互斥。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
-      <li>出片回退：视频主路已改本机 ComfyUI（8188 · <code>local/minimax-h3-comfy</code>）；FreeVideo（8189）专职出图，接口层不开放视频生成，保留为图片主路。</li>
+      <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。两条都在本机、零成本。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>

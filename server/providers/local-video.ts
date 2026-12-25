@@ -1257,10 +1257,260 @@ async function generateViaH3cCli(opts: LocalVideoGenerationOptions): Promise<Loc
   }
 }
 
+// FreeVideo agent API: /freevideo/agent/v1 on the FreeVideo engine (8189).
+// Bearer token lives in <FreeVideo engine>/agent/token; override with notes token=<path>.
+// POST /jobs {kind:"generate"} → poll GET /jobs/{id}?wait=N → download result.video.url.
+const FREEVIDEO_AGENT_TOKEN_PATH =
+  'E:\\FreeVideo\\FreeVideo-comfyui\\FreeVideo-engine\\agent\\token';
+const FREEVIDEO_AGENT_PREFIX = '/freevideo/agent/v1';
+
+function freeVideoAgentBase(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}${FREEVIDEO_AGENT_PREFIX}`;
+}
+
+async function readFreeVideoAgentToken(notes: Record<string, string>): Promise<string> {
+  const tokenPath = notes.token || FREEVIDEO_AGENT_TOKEN_PATH;
+  try {
+    const raw = await readFile(tokenPath, 'utf8');
+    return raw.trim();
+  } catch {
+    throw new Error(
+      `FreeVideo agent token is unreadable at ${tokenPath}; set token=<path> in the provider notes.`,
+    );
+  }
+}
+
+async function freeVideoAgentJson(
+  url: string,
+  token: string,
+  init: { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number },
+): Promise<Record<string, unknown>> {
+  const res = await fetch(url, {
+    method: init.method ?? 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: withTimeout(init.signal, init.timeoutMs ?? 60_000),
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    // fail-open: a non-JSON body only matters when the status is an error, handled below.
+    parsed = {};
+  }
+  if (!res.ok) {
+    const err = (parsed.error ?? {}) as { code?: string; message?: string; next?: string };
+    throw new Error(
+      `FreeVideo agent ${init.method ?? 'GET'} ${url} failed (HTTP ${res.status})` +
+        `${err.code ? ` [${err.code}]` : ''}: ${err.message ?? text.slice(0, 300)}` +
+        `${err.next ? ` — ${err.next}` : ''}`,
+    );
+  }
+  return parsed;
+}
+
+async function uploadFreeVideoAgentMedia(
+  base: string,
+  token: string,
+  buffer: Buffer,
+  name: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await freeVideoAgentJson(`${base}/media`, token, {
+    method: 'POST',
+    body: { name, data_base64: buffer.toString('base64') },
+    signal,
+    timeoutMs: 180_000,
+  });
+  const file = (res.file ?? res.name ?? (res.media as Record<string, unknown> | undefined)?.file) as
+    | string
+    | undefined;
+  if (!file) throw new Error('FreeVideo agent media upload returned no file name');
+  return file;
+}
+
+function jobStatusOf(job: Record<string, unknown>): string {
+  return String(job.status ?? '');
+}
+
+function jobFailureText(job: Record<string, unknown>): string {
+  const err = (job.error ?? {}) as { code?: string; message?: string; next?: string };
+  return `${err.code ?? 'failed'}: ${err.message ?? 'the job ended without a result'}` +
+    `${err.next ? ` — ${err.next}` : ''}`;
+}
+
+async function generateViaFreeVideoAgent(
+  opts: LocalVideoGenerationOptions,
+): Promise<LocalGenerationResult> {
+  const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
+  const notes = parseNotesMap(opts.notes);
+  const base = freeVideoAgentBase(baseUrl);
+  const token = await readFreeVideoAgentToken(notes);
+  const llmUrl = notes.llmurl || DEFAULT_LOCAL_LLM_URL;
+  const swapVram = notes.vram === 'swap';
+
+  if (swapVram) await releaseVramForRender(llmUrl, opts.signal, opts.onProgress);
+
+  try {
+    await freeVideoAgentJson(`${base}/connect/hello`, token, {
+      method: 'POST',
+      body: { client: 'OpenTV', via: 'http' },
+      signal: opts.signal,
+    }).catch(() => {
+      // fail-open: hello only labels the connection in the FreeVideo UI.
+      return {};
+    });
+
+    const media: Record<string, unknown> = {};
+    if (opts.image) {
+      await opts.onProgress?.('Uploading first frame to FreeVideo...');
+      const first = await resolveInputMedia(opts.image, 'first_frame.png', opts.signal);
+      media.first = await uploadFreeVideoAgentMedia(
+        base,
+        token,
+        first.buffer,
+        `opentv-first-${randomUUID().slice(0, 8)}${path.extname(first.filename) || '.png'}`,
+        opts.signal,
+      );
+    }
+    if (opts.lastImage) {
+      await opts.onProgress?.('Uploading last frame to FreeVideo...');
+      const last = await resolveInputMedia(opts.lastImage, 'last_frame.png', opts.signal);
+      media.last = await uploadFreeVideoAgentMedia(
+        base,
+        token,
+        last.buffer,
+        `opentv-last-${randomUUID().slice(0, 8)}${path.extname(last.filename) || '.png'}`,
+        opts.signal,
+      );
+    }
+    const refs: string[] = [];
+    for (let i = 0; i < (opts.referenceImages?.length ?? 0); i++) {
+      const refMedia = await resolveInputMedia(
+        opts.referenceImages![i],
+        `ref_${i + 1}.png`,
+        opts.signal,
+      );
+      refs.push(
+        await uploadFreeVideoAgentMedia(
+          base,
+          token,
+          refMedia.buffer,
+          `opentv-ref-${i + 1}-${randomUUID().slice(0, 8)}${path.extname(refMedia.filename) || '.png'}`,
+          opts.signal,
+        ),
+      );
+    }
+    if (refs.length) media.references = refs;
+
+    const seconds = Math.max(1.625, opts.duration ?? 5);
+    const submitted = await freeVideoAgentJson(`${base}/jobs`, token, {
+      method: 'POST',
+      body: {
+        kind: 'generate',
+        prompt: opts.prompt,
+        seconds,
+        aspect: opts.aspectRatio || '16:9',
+        label: notes.label || 'OpenTV clip',
+        ref: `opentv-${Date.now()}-${randomUUID().slice(0, 8)}`,
+        ...(opts.seed ? { seed: opts.seed } : {}),
+        ...(Object.keys(media).length ? { media } : {}),
+      },
+      signal: opts.signal,
+      timeoutMs: 120_000,
+    });
+    let job = (submitted.job ?? {}) as Record<string, unknown>;
+    const jobId = String(job.id ?? '');
+    if (!jobId) throw new Error('FreeVideo agent /jobs returned no job id');
+    await opts.onProgress?.(`FreeVideo is rendering (${jobId})...`);
+
+    const deadline = Date.now() + 40 * 60_000;
+    let lastPhase = '';
+    while (Date.now() < deadline) {
+      const status = jobStatusOf(job);
+      if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(status)) break;
+      const fraction = Number((job.progress as { fraction?: number } | undefined)?.fraction ?? 0);
+      const phase = String((job.progress as { phase?: string } | undefined)?.phase ?? '');
+      const label = phase ? `${phase} ${Math.round(fraction * 100)}%` : 'waiting';
+      if (label !== lastPhase) {
+        lastPhase = label;
+        await opts.onProgress?.(`FreeVideo ${label} (${jobId})...`);
+      }
+      const polled = await freeVideoAgentJson(`${base}/jobs/${jobId}?wait=25`, token, {
+        signal: opts.signal,
+        timeoutMs: 60_000,
+      }).catch((error: unknown) => {
+        if (opts.signal?.aborted) throw new Error('Local generation cancelled by user');
+        throw error;
+      });
+      job = (polled.job ?? job) as Record<string, unknown>;
+    }
+
+    const finalStatus = jobStatusOf(job);
+    if (finalStatus !== 'succeeded') {
+      throw new Error(`FreeVideo job ${jobId} ${finalStatus || 'timed out'}: ${jobFailureText(job)}`);
+    }
+
+    const result = (job.result ?? {}) as {
+      video?: { url?: string; file?: string };
+      seconds?: number;
+      width?: number;
+      height?: number;
+    };
+    const relUrl = result.video?.url;
+    if (!relUrl) throw new Error(`FreeVideo job ${jobId} finished without a video url`);
+    const origin = baseUrl.replace(/\/+$/, '');
+    const dlUrl = relUrl.startsWith('http') ? relUrl : `${origin}${relUrl}`;
+    const dlRes = await fetch(dlUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: withTimeout(opts.signal, 300_000),
+    });
+    if (!dlRes.ok) {
+      throw new Error(`Failed to download FreeVideo output (HTTP ${dlRes.status}) for job ${jobId}`);
+    }
+    const buffer = Buffer.from(await dlRes.arrayBuffer());
+    await opts.onProgress?.(
+      `FreeVideo clip ready: ${Math.round(result.seconds ?? seconds)}s ${result.width ?? ''}x${result.height ?? ''}`,
+    );
+    return {
+      outputs: [{ buffer, mimeType: 'video/mp4', sourceUrl: dlUrl }],
+      predictionId: jobId,
+    };
+  } finally {
+    await freeVideoAgentJson(`${base}/gpu/release`, token, {
+      method: 'POST',
+      body: {},
+      signal: undefined,
+      timeoutMs: 60_000,
+    }).catch(() => {
+      // fail-open: releasing FreeVideo VRAM after the clip is best effort.
+      return {};
+    });
+    if (swapVram) {
+      try {
+        await restoreVramAfterRender(baseUrl, opts.apiKey, llmUrl, opts.signal, opts.onProgress);
+      } catch {
+        // fail-open: the clip must still reach the caller when the model restart is slow.
+      }
+    }
+  }
+}
+
 export async function generateLocalVideo(
   opts: LocalVideoGenerationOptions,
 ): Promise<LocalGenerationResult> {
   const engine = detectLocalVideoEngine({ baseUrl: opts.baseUrl, notes: opts.notes });
+  const noteMap = parseNotesMap(opts.notes);
+
+  if (engine === 'freevideo' && noteMap.api === 'agent') {
+    return generateViaFreeVideoAgent(opts);
+  }
 
   if (engine === 'h3c') {
     const release = await reserveH3('use');
