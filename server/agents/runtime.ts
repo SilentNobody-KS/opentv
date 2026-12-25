@@ -5330,9 +5330,28 @@ ${choiceHint}
             },
           });
         }
-        await runPiTurn({
-          authorizeText: context.authorizeText,
-          session: turn, cwd: projectDir, systemPrompt, callbacks, requested: context.textModelOverride || (turn.modelId === 'default' ? '' : turn.modelId), extraTools,
+        // The Pi loop is the default director path, so the tier split has to run here too.
+        // Without this the judge only exists in runNativeTurn, which is reached only when
+        // OPENTV_PI_AGENT=0, and every turn silently stays on the local default.
+        let requested = context.textModelOverride || (turn.modelId === 'default' ? '' : turn.modelId);
+        // A routed turn must not rewrite the session's own model: the split is per turn,
+        // and pinning the cloud model here would leave the session on the cloud forever.
+        const priorModelId = turn.modelId;
+        let routedAgentModel: string | undefined;
+        if (!context.textModelOverride && !context.switchedModel && isLocalDefaultModel(turn.modelId)) {
+          const tier = await this.classifyTaskTier(context.turn, input.selectedNodeIds?.length ?? 0, abortController.signal);
+          const route = resolveRoute(tier);
+          if (route.providerId !== ROUTES.light.providerId) {
+            requested = route.agentModelId;
+            routedAgentModel = route.agentModelId;
+            await callbacks.onStatus('connecting', `routed to ${route.providerId} · ${route.model}`, route.model);
+          }
+        }
+        abortController.signal.throwIfAborted();
+        try {
+          await runPiTurn({
+          authorizeText: routedAgentModel ? async () => undefined : context.authorizeText,
+          session: turn, cwd: projectDir, systemPrompt, callbacks, requested, extraTools,
           prompt: context.turn, prior: context.prior,
           assistantMsg: { id: messageId, role: 'assistant', content: '', createdAt: new Date().toISOString() },
           deps: {
@@ -5370,7 +5389,15 @@ ${choiceHint}
             },
             rememberDeletion: (before, nodeId) => this.rememberDeletion(session, before, nodeId),
           },
-        });
+          });
+        } finally {
+          // The tier split is per turn: a routed turn must not leave the session on the cloud model.
+          if (routedAgentModel) {
+            turn.modelId = priorModelId;
+            session.modelId = priorModelId;
+            await this.saveSession(session);
+          }
+        }
       } else if (native) {
         await this.runNativeTurn(turn, context, abortController.signal, input.content, input.selectedNodeIds ?? [], callbacks);
       } else {

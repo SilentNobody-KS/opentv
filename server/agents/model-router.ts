@@ -29,7 +29,11 @@ interface ProviderModel {
 export const ROUTES: { judge: ProviderModel; light: ProviderModel; heavy: ProviderModel } = {
   judge: { providerId: 'openai-compatible', model: 'claude-haiku-5-5' },
   light: { providerId: 'local-locmodel', model: 'qwen36-vl' },
-  heavy: { providerId: 'deepseek', model: 'deepseek-flash' },
+  // The heavy turn runs on the same gateway as the judge: measured through the Pi loop it
+  // streams and finishes. The DeepSeek endpoint fails inside the Pi loop with an immediate
+  // "Model request failed." even though the same key answers direct calls, so it stays an
+  // @-mention option until that incompatibility is diagnosed.
+  heavy: { providerId: 'openai-compatible', model: 'claude-sonnet-5-5' },
 };
 
 /**
