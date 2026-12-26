@@ -1,4 +1,4 @@
-本轮执行方式（必须遵守）：这是"多段成片"请求。用户说的"你自己建画布"指的就是 opentv_film_build，不要调用 opentv_create_canvas。
+本轮执行方式（必须遵守）：这是"多段成片"请求。用户说的"你自己建画布"指的就是 opentv_film_build，不要调用 opentv_create_canvas——调用 opentv_create_canvas 会被系统直接拒绝。
 第一步：调用 opentv_film_presets，挑出对应预设（机甲变身练剑就是 henshin-duel）。
 第二步：调用 opentv_film_build，传 presetId 和 assets；assets 的值写用户提到的素材片段名即可（例如 ref1、ref2、优雅都市），不需要完整相对路径。记住它返回的 canvasId。
 第三步：调用 opentv_film_start，canvasId 必须填第二步返回的那个 canvasId，不要填会话绑定画布或项目里别的画布。

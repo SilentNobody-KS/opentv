@@ -108,6 +108,8 @@ export class TurnGuard {
   private structuralRevision?: string;
   // A canvas created by the film pipeline in this turn; its tools may keep using it.
   private createdThisTurn?: string;
+  // The turn was routed to the film pipeline, so a blank canvas is never the answer.
+  filmIntent = false;
 
   readonly checkLogin?: () => Promise<void>;
 
@@ -258,6 +260,9 @@ export class TurnGuard {
     getJob?: (id: string) => WorkflowJob | undefined,
   ): Promise<T> {
     const b = this.binding;
+    if (this.filmIntent && (name === 'create_canvas' || name === 'instantiate_template')) {
+      throw new Error('This turn is routed to the film pipeline. Call opentv_film_build (it creates the finished canvas itself) instead of creating a blank canvas.');
+    }
     // The film pipeline creates and owns its canvas; its tools validate the target themselves.
     const isFilm = filmTools.has(name);
     const filmTarget = this.createdThisTurn !== undefined && args.canvasId === this.createdThisTurn;

@@ -4917,6 +4917,8 @@ ${choiceHint}
       }
       abortController.signal.throwIfAborted();
     } : undefined, receipt => { userMsg.canvasReceipt = receipt; });
+    // Routed to the film pipeline: a blank canvas is never a valid first move.
+    guard.filmIntent = Boolean(await filmDirectiveFor(input.content));
     if (existingRun) {
       await existingRun.guard.checkLogin?.();
       const live = existingRun.session;
