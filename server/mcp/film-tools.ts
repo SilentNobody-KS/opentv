@@ -31,6 +31,36 @@ function rememberCurrent(deps: McpDeps, projectId: string, canvasId: string) {
   deps.state.currentCanvasId = canvasId;
 }
 
+// Canvas built by the last opentv_film_build, per project. The adapter injects the
+// session's bound canvas as canvasId, so the film tools cannot trust that default.
+const builtFilmCanvas = new Map<string, string>();
+
+async function isFilmCanvas(deps: McpDeps, projectId: string, canvasId: string | undefined) {
+  if (!canvasId) return false;
+  try {
+    const canvas = await deps.projectStore.getCanvas(projectId, canvasId);
+    return canvas.nodes.some(node => node.id === 'edit-final')
+      || canvas.nodes.some(node => /^shot-\d+$/.test(node.id));
+  } catch {
+    // fail-open: an unknown canvas id here simply means "not a film canvas".
+    return false;
+  }
+}
+
+/**
+ * Picks the canvas a film action should target: an explicit film canvas wins, then the
+ * one this session just built, then the bound canvas only when it really is a film.
+ */
+async function filmCanvasId(deps: McpDeps, projectId: string, requested: string | undefined) {
+  const explicit = requested?.trim();
+  if (await isFilmCanvas(deps, projectId, explicit)) return explicit!;
+  const built = builtFilmCanvas.get(projectId);
+  if (await isFilmCanvas(deps, projectId, built)) return built!;
+  const bound = deps.state?.currentCanvasId;
+  if (await isFilmCanvas(deps, projectId, bound)) return bound!;
+  throw new Error('No film canvas in this project yet. Call opentv_film_build first and pass the canvasId it returns.');
+}
+
 /**
  * One-shot film production: build a wired preset canvas, run every shot in the
  * background, then stitch. The agent starts a run and polls instead of blocking.
@@ -44,7 +74,13 @@ export function createFilmMcpTools(): McpToolDefinition[] {
         'List built-in multi-shot film presets: shot count, total runtime, aspect ratio and the reference image slots each preset needs. Read this before opentv_film_build.',
       readOnlyHint: true,
       inputShape: {},
-      handler: async () => ({ presets: await listFilmPresets() }),
+      handler: async () => {
+        const presets = await listFilmPresets();
+        return {
+          presets,
+          next: 'Call opentv_film_build with presetId plus assets = { <refKey>: <asset fragment or relativePath> } using the refs listed on the preset, then opentv_film_start.',
+        };
+      },
     },
     {
       name: 'opentv_film_build',
@@ -71,6 +107,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
           ...(typeof args.resolution === 'string' && args.resolution.trim() ? { resolution: args.resolution.trim() } : {}),
         });
         rememberCurrent(deps, projectId, result.canvas.id);
+        builtFilmCanvas.set(projectId, result.canvas.id);
         const runner = runnerFor(deps);
         return {
           canvasId: result.canvas.id,
@@ -97,8 +134,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
-        const canvasId = (args.canvasId as string | undefined)?.trim() || deps.state?.currentCanvasId;
-        if (!canvasId) throw new Error('canvasId is required.');
+        const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined);
         const runner = runnerFor(deps);
         const run = await runner.start({
           projectId,
@@ -108,8 +144,9 @@ export function createFilmMcpTools(): McpToolDefinition[] {
           ...(typeof args.presetId === 'string' && args.presetId.trim() ? { presetId: args.presetId.trim() } : {}),
         });
         return {
+          canvasId,
           run,
-          note: 'A full eight-shot film takes about an hour on this machine. Poll opentv_film_status instead of waiting.',
+          note: `Run started on ${canvasId}. Poll opentv_film_status with canvasId ${canvasId}; a full eight-shot film takes about an hour on this machine.`,
         };
       },
     },
@@ -124,8 +161,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
-        const canvasId = (args.canvasId as string | undefined)?.trim() || deps.state?.currentCanvasId;
-        if (!canvasId) throw new Error('canvasId is required.');
+        const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined);
         const runner = runnerFor(deps);
         const run = await runner.latestRun(projectId, canvasId);
         if (!run) return { canvasId, run: null, note: 'No film run has been started on this canvas yet.' };
@@ -147,8 +183,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
-        const canvasId = (args.canvasId as string | undefined)?.trim() || deps.state?.currentCanvasId;
-        if (!canvasId) throw new Error('canvasId is required.');
+        const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined);
         const runner = runnerFor(deps);
         const run = await runner.cancel(projectId, canvasId);
         return { canvasId, run: run ?? null };

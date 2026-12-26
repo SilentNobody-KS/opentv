@@ -632,6 +632,69 @@
   </section>
 
   <section>
+    <h2>三·补十四、验收「它自己动嘴」：一句话进去，画布台自己挑预设、自己建图、自己起跑、自己汇报（2026-12-26 20:15 · 已成片）</h2>
+    <div class="trace">
+      <h3>结果先说</h3>
+      <div class="row"><span class="lab">·</span>对话栏只发了一句中文原话，没点任何确认按钮、没人工指定节点：<b>它自己列出预设 → 自己按预设建画布（12 节点 / 17 连线）→ 自己起跑 8 段 → 8 段全部一次通过 → 自动拼接出片</b>，全程 62 分钟（11:12:45 起跑，12:14:50 成片）。</div>
+      <div class="row"><span class="lab">·</span>成片：<b>1280×720 / 61.198 秒 / 26.01 MB / H.264 + AAC 带音轨</b>，八段每段 5 秒上下，没有触发重拍。</div>
+      <div class="row"><span class="lab">·</span>最后一步也是它自己干的：再发一句「继续」，它自己调 <code>opentv_film_status</code> 读回运行结果，输出了八段逐条状态表和成片路径——<b>不是我在旁边念给它听</b>。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798287284585-07f52f9a-266f-4af3-b5ce-74f0ed70222f.mp4" title="点击播放本次验收成片">★ 验收成片 mp4（61.198 秒 · 1280×720 · 26.01 MB）</a>
+        <a href="file:///D:/项目/龙城飞渡/film-runs.json" title="点击打开运行记录">运行记录 film-runs.json</a>
+      </div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>八段实跑记录（画布 canvas-6-da21 · 运行 film-84c5f9d0 · 预设 henshin-duel）</h3>
+      <table>
+        <thead><tr><th>段</th><th>镜头内容</th><th>结果</th><th>耗时</th><th>源片</th></tr></thead>
+        <tbody>
+          <tr><td>01</td><td>雨夜城市与机甲残骸（空镜）</td><td>一次通过</td><td>282 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-01-1-ae881e.mp4">shot-01</a></td></tr>
+          <tr><td>02</td><td>礼服形态抬头看机甲（人物 + 礼服双图）</td><td>一次通过</td><td>488 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-02-1-b3d374.mp4">shot-02</a></td></tr>
+          <tr><td>03</td><td>金色纹路亮起、装甲自手臂生成（人物 + 机甲双图）</td><td>一次通过</td><td>501 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-03-1-42e860.mp4">shot-03</a></td></tr>
+          <tr><td>04</td><td>全身合体、V 形面罩点亮（机甲图）</td><td>一次通过</td><td>495 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-04-1-c74211.mp4">shot-04</a></td></tr>
+          <tr><td>05</td><td>拔剑、光刃点燃（机甲图）</td><td>一次通过</td><td>493 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-05-1-b093bd.mp4">shot-05</a></td></tr>
+          <tr><td>06</td><td>横斩、光刃拖尾（机甲图）</td><td>一次通过</td><td>487 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-06-1-c80957.mp4">shot-06</a></td></tr>
+          <tr><td>07</td><td>两记斜斩后巨剑插地（机甲图）</td><td>一次通过</td><td>485 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-07-1-54be15.mp4">shot-07</a></td></tr>
+          <tr><td>08</td><td>收剑立姿英雄镜头（机甲图）</td><td>一次通过</td><td>488 秒</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-08-1-82b966.mp4">shot-08</a></td></tr>
+        </tbody>
+      </table>
+      <div class="row"><span class="lab">通道分工</span>01 空镜走 FreeVideo（快，1344×768 出完再统一缩放）；02、03 要同时认两张参考图，走能锁双图的 Singularity V3；04–08 只认机甲设定图，也走 V3。这条分工写在预设里，它自己照做，不用人挑。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>为了让「它自己动嘴」成立，一共撞了八次墙——每次都是制度/校验问题，不是模型笨</h3>
+      <table>
+        <thead><tr><th>第几次</th><th>卡在哪（真实报错）</th><th>怎么解决的</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>读完一次工具结果后又连读 8 次（offset 0→14336），被旧画布的巨型 JSON 淹掉，最后输出「未收到最终总结」</td><td>给它加了「多段成片先看预设、不要翻旧画布、不要逐段读回被截断的结果」的执行提示</td></tr>
+          <tr><td>2</td><td>建完画布就被「本轮不得再写 / 不得起跑」的旧规则封死，停在原地</td><td>把成片五个动作从这条规则里豁免掉</td></tr>
+          <tr><td>3</td><td>起跑报「工具目标与本次会话绑定的画布不一致」——它刚新建的画布天然对不上会话绑定</td><td>成片类工具不再比对画布 id（项目 id 仍严格校验），并记住「本次刚建的那张」</td></tr>
+          <tr><td>4</td><td>又在旧画布、素材、模型之间漫游，建画布时报响应截断</td><td>同上，收窄可用动作，并在用户消息后追加一条中文强指令（每次从磁盘读，改完即生效）</td></tr>
+          <tr><td>5</td><td>它自己多建了一张空画布，随后三个成片动作全被「请切到新画布，本轮不得再写」挡住</td><td>补上第二处拦截点的豁免（早退检查那一段漏了）</td></tr>
+          <tr><td>6</td><td><b>第一次真跑起来，却跑错画布</b>：省略画布 id 后，适配层把「会话绑定画布」塞了进去，结果去动另一张画布里的旧片子</td><td>立刻叫停，并改成三级挑选：显式指定 &gt; 本次刚建的 &gt; 绑定的且确实是成片画布</td></tr>
+          <tr><td>7</td><td>先建空画布，然后连「看预设」都被拦（那份豁免名单漏了这个动作）</td><td>把「看预设」补进豁免名单</td></tr>
+          <tr><td>8</td><td>—</td><td><b>通了</b>：看素材 → 看预设 → 建成片画布 → 起跑，画布 id 正确落到 canvas-6-da21</td></tr>
+        </tbody>
+      </table>
+      <div class="row"><span class="lab">顺带清掉</span>它每次爱先建一张空画布，这次验收过程里产生的 canvas-5-270a、canvas-5-5958、canvas-5-4001、canvas-5-7c9b、canvas-5-9331、canvas-6-6ea8、canvas-5-133a 都已删除，项目里只留成片画布。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>顺手解决的另一个问题：那个「没有文件扩展'.vbs'的脚本引擎」弹窗</h3>
+      <div class="row"><span class="lab">现象</span>桌面弹「Windows Script Host — 没有文件扩展'.vbs'的脚本引擎」，问要不要点确认。</div>
+      <div class="row"><span class="lab">不用点</span>系统本身没坏：脚本引擎组件在、<code>.vbs</code> 关联正常、命令行跑最小脚本能出结果。<b>是启动它的那条命令把单引号一起传了进去</b>，进程命令行实际是 <code>wscript.exe '...守护OpenTV-静默.vbs'</code>，扩展名被认成 <code>.vbs'</code>，所以报没有引擎。</div>
+      <div class="row"><span class="lab">处理</span>关掉那个弹窗进程，改用不带引号的传参方式重跑守护脚本，2 秒内服务恢复健康——说明守护脚本本身一直是好的。以后拉起 <code>.vbs</code> 一律别在路径外面套单引号。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>说实话，还没解决好的两件事</b>
+      <div class="row" style="padding-top:8px"><span class="lab">①</span><b>本机 35B 当调度大脑偏慢</b>：出片占着显卡时它只剩约 4 token/秒，一轮对话十几分钟；这次起跑那轮结尾还报了一次「Model request failed」（模型被出片挤掉），所以它当时没写收尾总结——但<b>片子照样在后台跑完</b>，事后再发一句「继续」它就能自己读状态汇报。想让收尾更稳，可以把编排大脑换成云端渠道（DeepSeek / Gemini / FCC 网关三个都已启用），显卡全留给渲染。</div>
+      <div class="row"><span class="lab">②</span><b>它还是爱先建一张空画布</b>再去做正事（已自动清理）。要根治得在工具层直接拒绝「本轮第二次建画布」，属下一步优化。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -923,6 +986,7 @@
       <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。<b>2026-12-26 补</b>：双参考图置景/变身镜头走同一条 ComfyUI 渠道的 <code>local/minimax-h3-v3</code>（Singularity V3）或 <code>local/minimax-h3-ref2v-official</code>（稳脸兜底），画布和对话栏都能直接选，详见「三·补十一」。三条都在本机、零成本。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li><b>2026-12-26 已落地</b>：一分钟成片升级成「画布台自己跑」——对话栏一句话即可建图、逐段出片、失败重拍、自动拼接，起跑不需要点确认，详见「三·补十三」。可选延伸：① 把「背景统一成同一个雨夜天台」写进预设的每段提示词（改 JSON 即可，下次调用生效）；② 再做一个「古装 / 都市 / 赛博」预设，换题材不用重新搭图。</li>
+      <li><b>2026-12-26 20:15 已验收</b>：对话栏一句原话，画布台自己挑预设、自己建 12 节点画布、自己起跑 8 段、自己拼接出片（61.198 秒 / 26.01 MB），事后再发一句「继续」它自己读状态汇报，详见「三·补十四」。下一步两件：① 编排大脑可切云端渠道（本地 35B 在出片时只剩 4 token/秒，结尾易报 Model request failed）；② 工具层直接拒绝「一轮里第二次建空画布」，从根上堵住它乱建画布。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
       <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。<b>2026-12-25 更新</b>：出片段落由 OpenTV 主动让位大模型、出完立刻回拉，并在让位期间对本地文本路由做重试，因此「出片时对话被截断」已不再发生；显存守护误判（把大模型自己的显存当成引擎忙）也已修掉，不再反复互踢。</li>

@@ -30,6 +30,22 @@ export interface FilmBuildResult {
  * Turns a preset plus already-imported project assets into a ready-to-run canvas.
  * Nothing is generated here: every added node starts idle so the caller can confirm first.
  */
+/**
+ * Accepts a fragment such as "ref1" or "优雅都市" so the agent can name an asset
+ * without pasting a long relative path. A fragment must match exactly one image.
+ */
+function fuzzyAsset(assets: AssetRef[], wanted: string): AssetRef | undefined {
+  const token = wanted.toLowerCase().replace(/\\/g, '/');
+  const bare = token.replace(/\.[a-z0-9]+$/, '');
+  const hits = assets.filter((asset) => {
+    if (asset.kind !== 'image') return false;
+    const relative = asset.relativePath.toLowerCase();
+    const base = relative.split('/').pop() ?? relative;
+    return base.includes(token) || base.includes(bare) || token.includes(base.replace(/\.[a-z0-9]+$/, ''));
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 export async function buildFilmCanvasFromPreset(
   store: ProjectStore,
   input: FilmBuildInput,
@@ -44,7 +60,7 @@ export async function buildFilmCanvasFromPreset(
   for (const ref of preset.refs) {
     const wanted = input.assets[ref.key]?.trim();
     if (!wanted) continue;
-    const asset = byPath.get(wanted);
+    const asset = byPath.get(wanted) ?? fuzzyAsset(projectAssets, wanted);
     if (asset) resolved[ref.key] = asset;
     else unresolved.push(`${ref.key}=${wanted}`);
   }
@@ -54,7 +70,7 @@ export async function buildFilmCanvasFromPreset(
       .slice(0, 20)
       .map(asset => asset.relativePath);
     throw new Error(
-      `Unknown project asset: ${unresolved.join(', ')}. Available images: ${images.join(', ') || '(none imported yet)'}`,
+      `Unknown project asset: ${unresolved.join(', ')}. Pass a relativePath or a unique fragment such as "ref1". Available images: ${images.join(', ') || '(none imported yet)'}`,
     );
   }
 

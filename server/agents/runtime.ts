@@ -1,6 +1,7 @@
 import { BRAND } from '../../shared/brand.ts';
 import { codexBearer, registerTurn, turnEnvironment, turnHeaders } from '../local-auth.ts';
-import { EXECUTION_TOOL_HINT, localFreeRunCheck } from './pi-run-policy.ts';
+import { EXECUTION_TOOL_HINT, FILM_TOOL_HINT, localFreeRunCheck } from './pi-run-policy.ts';
+import { filmDirectiveFor } from '../film/directive.ts';
 import { buildExternalAgentEnv } from './environment.ts';
 import { runCommand, spawnManaged as spawn, stopChild } from '../child-processes.ts';
 import { currentTextTarget, describeTextTarget, type TextRoute } from './text-target.ts';
@@ -2127,7 +2128,7 @@ export class AgentRuntime {
         : mode === 'canvas-only'
           ? '当前为【仅搭建画布模式】：先调用 `update_plan` 拆解步骤，再创建并连接节点、写入提示词和人物设定，不要触发耗费积分的云端视频/图片生成执行。'
           : '当前为【全自动执行模式】：对于多步骤创作任务，请先调用 `update_plan` 拆解清晰步骤并在每阶段更新进度，然后按步骤分析剧本、创建或修改节点、建立连接，并调用运行与拼接工具端到端产出成片。';
-    const execHint = toolMode === 'mcp' ? EXECUTION_TOOL_HINT : '';
+    const execHint = toolMode === 'mcp' ? EXECUTION_TOOL_HINT : FILM_TOOL_HINT;
     const choiceHint = `如果需要向用户确认制作方向（画风/比例/模型/分镜数量/配音方案），请先用 1 句简短引语说明，并在回复末尾输出**唯一一个**交互式选择卡（建议 1–3 组、每组 2–4 个选项、每组预选 1 个推荐默认项，UI 会按步骤引导用户逐项确认）：
 \`\`\`opentv-choice-card
 {
@@ -3676,6 +3677,10 @@ ${choiceHint}
       }
     }
     history.push({ role: 'user', content: turn });
+    // A small local model drifts into exploration on multi-shot film requests, so the
+    // routing is restated as the last thing it reads before choosing a tool.
+    const filmDirective = await filmDirectiveFor(turn);
+    if (filmDirective) history.push({ role: 'system', content: filmDirective });
     const tools = [...NATIVE_AGENT_TOOLS, READ_TOOL_RESULT];
     let continuation: ChatMessage[] = [];
     let finalAssistantText = '';

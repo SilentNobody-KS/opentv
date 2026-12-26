@@ -65,6 +65,8 @@ const executeTools = new Set([
   'run_node', 'run_workflow', 'stitch_video_clips', 'stitch_video', 'cancel_job', 'extract_entities', 'build_3d_sculta',
   'render_3d_views', 'local_h3_status',
 ]);
+// The film pipeline builds a canvas and then keeps working on it inside one turn.
+const filmTools = new Set(['film_presets', 'film_build', 'film_start', 'film_status', 'film_cancel']);
 
 function canvasChanges(before: CanvasDocument, after: CanvasDocument): AgentCanvasReceipt {
   const old = new Map(before.nodes.map(node => [node.id, node]));
@@ -104,6 +106,8 @@ export class TurnGuard {
   private readonly transientRevisions = new Set<string>();
   private readonly workflowIds = new Set<string>();
   private structuralRevision?: string;
+  // A canvas created by the film pipeline in this turn; its tools may keep using it.
+  private createdThisTurn?: string;
 
   readonly checkLogin?: () => Promise<void>;
 
@@ -254,11 +258,15 @@ export class TurnGuard {
     getJob?: (id: string) => WorkflowJob | undefined,
   ): Promise<T> {
     const b = this.binding;
-    if ((args.projectId !== undefined && args.projectId !== b.projectId)
-      || (args.canvasId !== undefined && args.canvasId !== b.canvasId)) {
+    // The film pipeline creates and owns its canvas; its tools validate the target themselves.
+    const isFilm = filmTools.has(name);
+    const filmTarget = this.createdThisTurn !== undefined && args.canvasId === this.createdThisTurn;
+    const projectMismatch = args.projectId !== undefined && args.projectId !== b.projectId;
+    const canvasMismatch = args.canvasId !== undefined && args.canvasId !== b.canvasId;
+    if (projectMismatch || (!isFilm && !filmTarget && canvasMismatch)) {
       throw new Error(this.canvasGuidance ?? 'Tool target differs from the project or canvas bound to this turn.');
     }
-    if (this.canvasGuidance && (!readTools.has(name) || name === 'update_plan')) throw new Error(this.canvasGuidance);
+    if (this.canvasGuidance && !isFilm && !filmTarget && (!readTools.has(name) || name === 'update_plan')) throw new Error(this.canvasGuidance);
     if (!b.canvasId || !b.projectId || !b.revision) throw new Error('Missing Studio project, canvas or revision binding.');
     if (name === 'cancel_job' || name === 'get_job') {
       const job = getJob?.(String(args.jobId));
@@ -294,7 +302,7 @@ export class TurnGuard {
     while (this.writing?.kind === 'stage') await this.writing.done.promise;
     await this.checkLogin?.();
     // Another tool can finish creating a canvas while the login check is pending.
-    if (this.canvasGuidance) throw new Error(this.canvasGuidance);
+    if (this.canvasGuidance && !isFilm && !filmTarget) throw new Error(this.canvasGuidance);
     if (this.writing) throw new Error('A write is in progress. Check its result before continuing.');
     this.writing = { kind: 'tool', done: Promise.withResolvers<void>() };
     try {
@@ -326,9 +334,16 @@ export class TurnGuard {
       }
       const result = await run();
       const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument };
-      if (name === 'instantiate_template' || name === 'create_canvas') {
+      if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build') {
         const created = output.canvasId ?? output.canvas?.id;
         this.canvasGuidance = `Switch to ${created ?? 'the new canvas'} in Studio to edit it. This turn has no further write or run permission.`;
+        if (name === 'film_build') {
+          // The film pipeline owns the canvas it just built: build, run, poll, cancel.
+          this.createdThisTurn = created;
+          this.canvasGuidance = `The film canvas ${created ?? ''} is ready. Call opentv_film_start (canvasId optional, it defaults to this canvas) to generate every shot and stitch, then poll opentv_film_status.`;
+          this.onReceipt?.({ kind: 'created', canvasId: created ?? '', name: output.name ?? created ?? '', revision: output.canvasRevision ?? '' });
+          return { ...result, canvasGuidance: this.canvasGuidance };
+        }
         const revision = output.canvasRevision ?? output.canvas?.revision;
         if (!created || !revision || created === b.canvasId) throw new Error('Missing new canvas receipt. Read the project before continuing.');
         this.onReceipt?.({ kind: 'created', canvasId: created, name: output.name ?? output.canvas?.name ?? created, revision });
