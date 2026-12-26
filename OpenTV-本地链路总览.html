@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -473,6 +473,51 @@
   </section>
 
   <section>
+    <h2>三·补十一、Singularity V3 接进画布：双参考图「自动出片」不再是手点 ComfyUI（2026-12-26 · 已实测）</h2>
+    <div class="trace">
+      <h3>结论先说：昨天那张 V3 对比测试，现在已经是画布台里能选的模型，对话栏也能一句话连好线自己出片</h3>
+      <div class="row"><span class="lab">①</span><b>三档分工，别再纠结用哪个</b>：日常镜头、要快 → <b>FreeVideo 出片引擎</b>（默认）；对白文戏、脸要严丝合缝 → <b>官方 Ref2VA</b>；变身、打斗、机甲爆炸这类炫技镜头 → <b>Singularity V3</b>。三条都零成本，只是速度不同。</div>
+      <div class="row"><span class="lab">②</span>下面这张表是今天真机实测的账，不是估的：</div>
+      <table>
+        <thead><tr><th>通道</th><th>模型档</th><th>分辨率 / 时长</th><th>实测耗时</th><th>什么时候用它</th></tr></thead>
+        <tbody>
+          <tr><td>FreeVideo 出片引擎</td><td><code>local/minimax-h3-agent</code></td><td>1344×768 / 5.17 秒</td><td>约 225 秒</td><td>默认快档，单参考图、口播、日常镜头</td></tr>
+          <tr><td>ComfyUI 裸链路</td><td><code>local/minimax-h3-ref2v-official</code></td><td>864×480 / 8 秒</td><td>约 615 秒</td><td>双参考图，脸和身份要稳，对白特写兜底</td></tr>
+          <tr><td>ComfyUI 裸链路</td><td><code>local/minimax-h3-v3</code>（Singularity V3）</td><td>864×480 / 8 秒</td><td>约 590 秒；3 秒 20 步画布实测 142.5 秒</td><td>变身 / 打斗 / 特效，画质优先</td></tr>
+        </tbody>
+      </table>
+      <h3 style="margin-top:14px">为了让它「自动」跑，今天动了四处以前的硬限制</h3>
+      <div class="row"><span class="lab">①</span><b>一个渠道以前只能挂一套出片流程</b>：现在渠道备注里能按模型分别指定权重、模板和步数（<code>unet.&lt;模型&gt;</code> / <code>wf.&lt;模型&gt;</code> / <code>steps.&lt;模型&gt;</code>），同一个 ComfyUI 渠道同时挂官方和 V3 两套，不用来回改配置。</div>
+      <div class="row"><span class="lab">②</span><b>参考图以前只留了一个口</b>：模板占位符从 1 张扩到 4 张，没用到的槽位自动剪掉，不会给引擎塞空图。</div>
+      <div class="row"><span class="lab">③</span><b>参考图以前藏在时间轴字段里、只能手点</b>：改成走导演台自带的「参考主体分镜组」，两张参考图直接对应提示词里的 <code>&lt;Picture 1&gt;</code> / <code>&lt;Picture 2&gt;</code>，脚本能像普通节点一样提交。</div>
+      <div class="row"><span class="lab">④</span><b>「视频通道只允许一张参考图」的拦路牌</b>：改成按模型声明上限——V3 和官方 Ref2VA 都是 4 张，其余通道照旧 1 张，不会误放开。</div>
+      <div class="row"><span class="lab">·</span>顺手给对话栏的智能体补了施工说明：双参考镜头选哪个档、<code>reference-to-video</code> 模式怎么设、两条 <code>ref_image</code> 连线顺序就是图片 1/图片 2、提示词按六段结构写、8 秒一条要留 10 分钟。它不再需要你在旁边指挥连线。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>实测记录（2026-12-26 下午，本机真跑，成本 0）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>第一遍：直接调出片接口，两张真参考图（黑裙女子 + 黑红机甲）→ V3 出 3 秒 480p，<b>101 秒</b>成片，人物脸和耳坠、盔甲配色都对上了。</div>
+      <div class="row"><span class="lab">·</span>第二遍：走画布全链路，机器人自己出两张参考图（30 秒 / 40 秒）→ 接两条参考图连线 → V3 出片 <b>142.5 秒</b>，成片 864×480 / 3.04 秒 / 1.14MB，结尾正好是头盔 V 形红光面罩特写，和对比测试里最强的那个镜头一致。</div>
+      <div class="row"><span class="lab">·</span>出片前显存守护自动把本地大脑停了让位（峰值约 9GB），出完约 20 秒自动回拉，界面还能继续聊。</div>
+      <div class="row"><span class="lab">·</span>校验：<code>npm run typecheck:server</code> 通过；lint 仍为基线 8 条、未新增；后端已重启到新代码。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>怎么用（两条路，都不用你手点引擎）</h3>
+      <div class="row"><span class="lab">画布</span>把两张参考图节点各拉一条「参考图生视频」到<b>同一个</b>视频节点（都接在「参考图」口上），模型选「Singularity V3」，模式自动是参考生视频，然后跑这一个节点。</div>
+      <div class="row"><span class="lab">对话栏</span>直接说「用 V3 做某个变身镜头，参考图是某某两张开好的图」，它会自己建节点、连线、出片，最后调拼接把片段接起来。</div>
+      <div class="row"><span class="lab">提示词</span>照对比测试那份六段结构写（角色定义 / 概述 / 保真要求 / 详细描述 / 环境声 / 配乐），并用 <code>&lt;Picture 1&gt;</code>、<code>&lt;Picture 2&gt;</code> 指代两张参考图，认脸认造型都靠它。</div>
+      <div class="row"><span class="lab">注意</span>12G 显存一次只跑一条；V3 目前只验证到 480p；想要完整的挥剑、变身动作就按 12–15 秒跑，别硬压到 5 秒。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <a href="file:///D:/项目/龙城飞渡/assets/images/v3-ref-face-1-35b8ad.png" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/v3-ref-face-1-35b8ad.png" style="width:140px;border-radius:8px" alt="画布里机器人自动出的参考图 1（黑裙女子）"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/v3-ref-armor-1-fbd4dc.png" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/v3-ref-armor-1-fbd4dc.png" style="width:140px;border-radius:8px" alt="画布里机器人自动出的参考图 2（黑红机甲）"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/v3-helmet-frame.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/v3-helmet-frame.jpg" style="width:140px;border-radius:8px" alt="V3 成片的头盔 V 形红光面罩帧"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/videos/v3-video-1-5f3c73.mp4" title="点击播放成片">成片 mp4（864×480 · 3.04 秒 · 1.14MB）</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -761,7 +806,7 @@
       <li>本地姿态控制工作流（可选，推荐裸 ComfyUI 路线）：FreeVideo 封装理论可改（Apache-2.0），但要在自研推理栈复刻整套 ControlNet 注入，不划算；推荐在裸 ComfyUI（H3-V30，8188）升级核心已满足，补 Qwen 2.1 Fun ControlNet Union（约 7.5GB，含 Pose）+ DWpose 骨架权重，用 controlnet_aux 提骨架后搭工作流。缺口清单见第四节盘点。</li>
       <li>裸 ComfyUI 8188 接入待办：① 基座元数据已确认 qwen_image21 / Q6_K，待实跑确认非蒸馏；② ✓ 控制网 int8 补丁已下到 model_patches、DWPose/OpenPose 骨架权重现成；③ 拼最小工作流在 8188 实测姿态复刻（保人 + 定姿势）；④ 后端补图片工作流模板分支（视频已可用 OPENTV_LOCAL_H3_WORKFLOW 模板覆盖）；⑤ 需要时再补 OpenTV 提交任务自动拉起 8188 的联动。显存双模式守护已覆盖 8188，无需新增大模型互斥。</li>
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
-      <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。两条都在本机、零成本。</li>
+      <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。<b>2026-12-26 补</b>：双参考图置景/变身镜头走同一条 ComfyUI 渠道的 <code>local/minimax-h3-v3</code>（Singularity V3）或 <code>local/minimax-h3-ref2v-official</code>（稳脸兜底），画布和对话栏都能直接选，详见「三·补十一」。三条都在本机、零成本。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>

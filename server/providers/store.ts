@@ -3058,8 +3058,12 @@ export class ProviderService {
     const referenceOnly = videoMode === 'reference-to-video';
     const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
     const singleInput = provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang';
-    if (referenceOnly && (singleInput || engine === 'comfyui' || engine === 'freevideo') && (req.referenceImages?.length ?? 0) > 1) {
-      throw new Error('当前视频通道仅支持一张参考图，请移除多余图片或切换到支持多参考图的通道。');
+    // Engines build a fixed reference slot count; a model may declare a larger one.
+    const cappedRefs = singleInput || engine === 'comfyui' || engine === 'freevideo'
+      ? (model.maxReferenceImages ?? 1)
+      : Number.POSITIVE_INFINITY;
+    if (referenceOnly && (req.referenceImages?.length ?? 0) > cappedRefs) {
+      throw new Error(`当前视频通道仅支持 ${cappedRefs} 张参考图，请移除多余图片或切换到支持多参考图的通道。`);
     }
     const image = referenceOnly && singleInput ? req.referenceImages?.[0] : req.image;
 

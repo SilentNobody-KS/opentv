@@ -654,6 +654,26 @@ function pruneUnboundLoadImages(graph: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(inputs)) {
       if (Array.isArray(value) && typeof value[0] === 'string' && dead.has(value[0])) {
         delete inputs[key];
+        continue;
+      }
+      // Multi-link inputs hold a list of [nodeId, outputIndex] pairs (reference image stacks).
+      if (Array.isArray(value) && value.some((entry) => Array.isArray(entry))) {
+        const kept = value.filter(
+          (entry) => !(Array.isArray(entry) && typeof entry[0] === 'string' && dead.has(entry[0])),
+        );
+        inputs[key] = kept;
+        continue;
+      }
+      // Autogrow inputs map slot names to links (`ref_images: { ref_image_0: [id, out] }`).
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const slots = Object.entries(value as Record<string, unknown>);
+        if (slots.length && slots.every(([, slot]) => Array.isArray(slot))) {
+          const kept = slots.filter(
+            ([, slot]) => !(typeof (slot as unknown[])[0] === 'string' && dead.has((slot as string[])[0])),
+          );
+          if (kept.length) inputs[key] = Object.fromEntries(kept);
+          else delete inputs[key];
+        }
       }
     }
   }
@@ -679,21 +699,28 @@ async function buildComfyVideoWorkflow(opts: {
   firstFrameName?: string;
   lastFrameName?: string;
   refImageNames: string[];
+  unetOverride?: string;
+  steps?: number;
   signal?: AbortSignal;
 }): Promise<Record<string, unknown>> {
   const custom = await loadCustomWorkflowTemplate(
     {
       PROMPT: opts.prompt,
       MODEL: opts.model,
+      UNET: opts.unetOverride || 'minimax_h3_ref2va_pruned_int8_convrot.safetensors',
       WIDTH: snapToH3Grid(opts.width),
       HEIGHT: snapToH3Grid(opts.height),
       FRAMES: opts.frames,
       FPS: opts.fps,
       SECONDS: Math.round((opts.frames / (opts.fps || 24)) * 100) / 100,
       SEED: opts.seed,
+      STEPS: opts.steps ?? 25,
       FIRST_FRAME: opts.firstFrameName || '',
       LAST_FRAME: opts.lastFrameName || '',
       REF_IMAGE_1: opts.refImageNames[0] || '',
+      REF_IMAGE_2: opts.refImageNames[1] || '',
+      REF_IMAGE_3: opts.refImageNames[2] || '',
+      REF_IMAGE_4: opts.refImageNames[3] || '',
     },
     opts.templatePath,
   );
@@ -1538,7 +1565,12 @@ export async function generateLocalVideo(
   const notes = parseNotesMap(opts.notes);
   const llmUrl = notes.llmurl || DEFAULT_LOCAL_LLM_URL;
   const swapVram = notes.vram === 'swap';
-  const templatePath = notes.workflow;
+  // A channel can host several H3 checkpoints: notes carry per-model overrides
+  // (`wf.<model>` template path, `unet.<model>` checkpoint, `steps.<model>`).
+  const modelKey = (opts.model || '').toLowerCase();
+  const templatePath = notes[`wf.${modelKey}`] || notes.workflow;
+  const unetOverride = notes[`unet.${modelKey}`];
+  const stepsOverride = Number(notes[`steps.${modelKey}`] || notes.steps || '') || undefined;
   await ensureLocalEngineStarted(engine, baseUrl, opts.notes, opts.apiKey, opts.signal, opts.onProgress);
   if (swapVram) {
     await releaseVramForRender(llmUrl, opts.signal, opts.onProgress);
@@ -1582,6 +1614,8 @@ export async function generateLocalVideo(
       firstFrameName,
       lastFrameName,
       refImageNames,
+      unetOverride,
+      steps: stepsOverride,
       signal: opts.signal,
     });
 

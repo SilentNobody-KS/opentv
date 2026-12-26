@@ -703,6 +703,8 @@ export interface ModelDescriptor {
   supportsAudioOutput?: boolean;
   supportsFirstLastFrame?: boolean;
   supportsReferenceImages?: boolean;
+  /** How many reference images one request may carry (defaults to 1 on engines that cap it). */
+  maxReferenceImages?: number;
   isDefault?: boolean;
   featured?: boolean;
   available?: boolean;
