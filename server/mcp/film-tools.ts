@@ -48,13 +48,28 @@ async function isFilmCanvas(deps: McpDeps, projectId: string, canvasId: string |
 }
 
 /**
- * Picks the canvas a film action should target: an explicit film canvas wins, then the
- * one this session just built, then the bound canvas only when it really is a film.
+ * Picks the canvas a film action should target: the canvas this turn just built wins over a
+ * stale explicit id, then an explicit film canvas, then the bound canvas when it really is a film.
+ * A small model likes to repeat an old canvas id it saw earlier, which used to re-render a
+ * finished film instead of the freshly built one.
  */
-async function filmCanvasId(deps: McpDeps, projectId: string, requested: string | undefined) {
+async function filmCanvasId(
+  deps: McpDeps, projectId: string, requested: string | undefined,
+  runner?: { latestRun: (projectId: string, canvasId: string) => Promise<unknown> },
+) {
   const explicit = requested?.trim();
-  if (await isFilmCanvas(deps, projectId, explicit)) return explicit!;
   const built = builtFilmCanvas.get(projectId);
+  if (built && explicit && explicit !== built && await isFilmCanvas(deps, projectId, built)) {
+    // Only overrule the explicit id while the built canvas has not been run yet.
+    const builtRun = runner
+      ? await runner.latestRun(projectId, built).catch(() => {
+        // fail-open: an unreadable run record means "unknown", so the explicit id still wins.
+        return undefined;
+      })
+      : undefined;
+    if (!builtRun && await isFilmCanvas(deps, projectId, explicit)) return built;
+  }
+  if (await isFilmCanvas(deps, projectId, explicit)) return explicit!;
   if (await isFilmCanvas(deps, projectId, built)) return built!;
   const bound = deps.state?.currentCanvasId;
   if (await isFilmCanvas(deps, projectId, bound)) return bound!;
@@ -134,7 +149,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
-        const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined);
+        const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined, runnerFor(deps));
         const runner = runnerFor(deps);
         const run = await runner.start({
           projectId,
@@ -143,6 +158,13 @@ export function createFilmMcpTools(): McpToolDefinition[] {
           canAccessProject: (id: string) => id === projectId,
           ...(typeof args.presetId === 'string' && args.presetId.trim() ? { presetId: args.presetId.trim() } : {}),
         });
+        if (deps.turn) {
+          deps.turn.filmStarted = {
+            canvasId,
+            runId: String((run as { id?: string }).id ?? ''),
+            shots: Array.isArray((run as { shots?: unknown[] }).shots) ? (run as { shots: unknown[] }).shots.length : 0,
+          };
+        }
         return {
           canvasId,
           run,

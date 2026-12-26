@@ -97,7 +97,7 @@ import type { ChatMessage, ChatToolDefinition } from '../providers/atlascloud.ts
 import { WorkspaceUnavailableError } from '../providers/opendesign.ts';
 import { AgentTurnError } from './turn-error.ts';
 import { ensureLocalLlmReady, DEFAULT_LOCAL_LLM_BASE_URL } from './local-llm-autostart.ts';
-import { NO_FINAL_ANSWER, TurnSummary } from './turn-summary.ts';
+import { filmStartedSummary, NO_FINAL_ANSWER, TurnSummary } from './turn-summary.ts';
 import { LinkError, storedLinkBilling } from '../providers/link.ts';
 import {
   createWorkflowProviderAdapter,
@@ -5532,6 +5532,42 @@ ${choiceHint}
       if (abortController.signal.reason instanceof WorkspaceUnavailableError) error = abortController.signal.reason;
       turnError = error;
       const aborted = abortController.signal.aborted;
+      // A film run keeps rendering on the server after this turn dies, so report it instead of
+      // failing: the render engine took the GPU and the local model was unloaded mid-turn.
+      const startedFilm = context.guard.filmStarted;
+      if (!aborted && startedFilm) {
+        const report: AgentMessage = {
+          id: `msg-${randomUUID().slice(0, 8)}`,
+          role: 'assistant',
+          content: filmStartedSummary(startedFilm),
+          createdAt: new Date().toISOString(),
+          agentId: turn.agentId,
+          modelId: turn.modelId,
+          status: 'completed',
+          phase: 'final_answer',
+        };
+        session.messages.push(report);
+        lastAssistantMessage = report;
+        if (turnToolCalls.length > 0) report.toolCalls = turnToolCalls;
+        session.state = 'idle';
+        session.error = undefined;
+        session.errorCode = undefined;
+        session.turnError = undefined;
+        session.turnActivity = undefined;
+        session.approvals = undefined;
+        session.lastTurnDurationMs = Math.max(0, Date.now() - turnStartedAt);
+        session.messages = session.messages.map((m) =>
+          m.status === 'streaming' ? { ...m, status: 'completed', streaming: false } : m,
+        );
+        session.updatedAt = new Date().toISOString();
+        await this.saveSession(session);
+        this.emitSessionSnapshot(session, true);
+        emitEvent({
+          type: 'agent:done', projectId, sessionId, canvasId: session.canvasId,
+          payload: { messageId: report.id, message: report },
+        });
+        return { session, assistantMessage: report };
+      }
       const failure = error as { code?: string };
       const billing = error instanceof LinkError || error instanceof AgentTurnError ? error.billing : undefined;
       const message = error instanceof Error ? error.message : String(error);

@@ -110,6 +110,8 @@ export class TurnGuard {
   private createdThisTurn?: string;
   // The turn was routed to the film pipeline, so a blank canvas is never the answer.
   filmIntent = false;
+  /** Set by opentv_film_start so a turn can report the run even when the model dies right after. */
+  filmStarted: { canvasId: string; runId: string; shots: number } | null = null;
 
   readonly checkLogin?: () => Promise<void>;
 

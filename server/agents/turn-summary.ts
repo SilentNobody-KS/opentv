@@ -3,6 +3,14 @@ import copy from './turn-summary.zh-CN.json' with { type: 'json' };
 
 export const NO_FINAL_ANSWER = copy.noAnswer;
 
+/** Report a background film run without asking the model for another round. */
+export function filmStartedSummary(info: { canvasId: string; runId: string; shots: number }): string {
+  return copy.filmStarted
+    .replace('{canvas}', info.canvasId)
+    .replace('{shots}', String(info.shots))
+    .replace('{run}', info.runId);
+}
+
 export class TurnSummary {
   private created = 0;
   private edges = new Set<string>();
