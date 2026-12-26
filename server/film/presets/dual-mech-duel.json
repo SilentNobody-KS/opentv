@@ -1,0 +1,58 @@
+{
+  "id": "dual-mech-duel",
+  "version": 1,
+  "name": "双机甲大战（20 秒四段）",
+  "summary": "两台巨型机甲在雨夜天台对撞：对峙 → 拔剑 → 光刃交锋 → 冲击波与胜者立姿。约 20 秒，四段。",
+  "aspectRatio": "16:9",
+  "resolution": "480p",
+  "durationSec": 20,
+  "refs": [
+    {
+      "key": "mech",
+      "label": "素材①·机甲设定",
+      "prompt": "<Picture 1> defines the hero mech: black and crimson plating, a V-shaped red visor, heavy shoulder pauldrons and a greatsword with a glowing red edge."
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-01",
+      "label": "01 · 雨夜天台双机甲对峙（全景）",
+      "mode": "reference-to-video",
+      "durationSec": 5,
+      "refKeys": [
+        "mech"
+      ],
+      "prompt": "summary: Two giant mecha face each other across a rain-soaked rooftop above a neon megacity.\nretention_analysis: The hero mech on the left must match <Picture 1> exactly: black and crimson plating, V-shaped red visor. The opponent on the right is a cold gunmetal industrial mech with amber lights, same scale.\nretentionIfNeeded: keep both silhouettes clearly readable.\ndetailed_description: Wide establishing shot on a wet concrete rooftop, rain streaking through magenta and cyan neon, the two machines standing still, steam venting from their joints, reflections in puddles, anamorphic 16:9, cinematic.\noverall_soundscape: Heavy rain, deep servo hum from both machines, distant city rumble.\nnon_diegetic_music: Low brass drone with a ticking pulse."
+    },
+    {
+      "id": "shot-02",
+      "label": "02 · 主角机甲拔剑、刃口点亮",
+      "mode": "reference-to-video",
+      "durationSec": 5,
+      "refKeys": [
+        "mech"
+      ],
+      "prompt": "summary: The hero mech draws its greatsword and the red edge ignites.\nretention_analysis: The armor, visor and sword must match <Picture 1>.\ndetailed_description: Medium shot from a low angle, hydraulic arm lifting the greatsword off its back, red plasma crawling along the blade, rain hissing into steam on the hot metal, lens flare, shallow depth of field, 16:9.\noverall_soundscape: Metallic scrape, ignition whoosh, rain.\nnon_diegetic_music: Rising synth riser into a hard hit."
+    },
+    {
+      "id": "shot-03",
+      "label": "03 · 光刃对撞、火花四溅",
+      "mode": "reference-to-video",
+      "durationSec": 5,
+      "refKeys": [
+        "mech"
+      ],
+      "prompt": "summary: The two machines charge and their blades collide in a burst of sparks.\nretention_analysis: The hero mech must stay identical to <Picture 1>.\ndetailed_description: Fast tracking shot, both mecha closing the distance, the red greatsword meeting the opponent's amber blade, shockwave ring of sparks and rain blown outward, slow-motion impact frame then speed ramp, 16:9.\noverall_soundscape: Metal impact, explosive spark crackle, rain blast.\nnon_diegetic_music: Percussive hits on the beat."
+    },
+    {
+      "id": "shot-04",
+      "label": "04 · 冲击波扫过、胜者立姿",
+      "mode": "reference-to-video",
+      "durationSec": 5,
+      "refKeys": [
+        "mech"
+      ],
+      "prompt": "summary: The shockwave clears the rooftop and the hero mech stands victorious, blade planted in the concrete.\nretention_analysis: Keep the hero mech identical to <Picture 1>, including the visor glow.\ndetailed_description: Wide hero shot, smoke and rain sweeping past, the opponent collapsing in the background, the hero mech standing with the greatsword buried in the rooftop, red visor flaring once, neon skyline behind, 16:9, cinematic.\noverall_soundscape: Receding debris, rain settling, one deep mechanical exhale.\nnon_diegetic_music: Sustained chord resolving to a single low note."
+    }
+  ]
+}

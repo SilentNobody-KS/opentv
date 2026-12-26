@@ -124,6 +124,18 @@ export class TurnGuard {
     this.progress = new TurnProgress(turn);
   }
 
+  // A canvas this turn just created becomes the turn's target: the rest of the
+  // request may build, run and stitch on it without asking a second time.
+  private rebind(canvasId: string, revision: string, canvas?: CanvasDocument) {
+    this.binding.canvasId = canvasId;
+    this.binding.revision = revision;
+    this.binding.initialNodeIds = [];
+    this.binding.selectedNodeIds = [];
+    this.structuralRevision = canvas ? computeStructuralCanvasRevision(canvas) : undefined;
+    this.transientRevisions.clear();
+    this.committedFrom.clear();
+  }
+
   acceptTransientDrift(canvas: CanvasDocument): boolean {
     const b = this.binding;
     if (!canvas.revision || canvas.revision === b.revision) return false;
@@ -341,7 +353,6 @@ export class TurnGuard {
       const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument };
       if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build') {
         const created = output.canvasId ?? output.canvas?.id;
-        this.canvasGuidance = `Switch to ${created ?? 'the new canvas'} in Studio to edit it. This turn has no further write or run permission.`;
         if (name === 'film_build') {
           // The film pipeline owns the canvas it just built: build, run, poll, cancel.
           this.createdThisTurn = created;
@@ -351,8 +362,15 @@ export class TurnGuard {
         }
         const revision = output.canvasRevision ?? output.canvas?.revision;
         if (!created || !revision || created === b.canvasId) throw new Error('Missing new canvas receipt. Read the project before continuing.');
+        // Continue in the canvas this turn just created instead of freezing the turn.
+        // Freezing used to strand the model with an empty canvas and block every follow-up
+        // write, which is exactly how a one-sentence request ended up with nothing rendered.
+        this.rebind(created, revision, output.canvas);
         this.onReceipt?.({ kind: 'created', canvasId: created, name: output.name ?? output.canvas?.name ?? created, revision });
-        return { ...result, canvasGuidance: this.canvasGuidance };
+        return {
+          ...result,
+          canvasGuidance: `Canvas ${created} is now the target of this turn. Build it, run it, and report back; do not touch any other canvas.`,
+        };
       }
       // Advance only from the version actually returned by our own committed write.
       if (name === 'run_node' || name === 'run_workflow') this.executed = next;
