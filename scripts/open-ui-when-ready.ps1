@@ -25,7 +25,14 @@ function Test-ServerReady {
 if (Test-ServerReady) {
   # The browser is a convenience: a session that cannot open one (hidden, remote) must still
   # report "already running" so the launcher never starts a second server on a taken port.
-  try { Start-Process $base } catch { }
+  try {
+    $reuse = 'D:\脚本管家\tools\open-or-refresh-web.ps1'
+    if (Test-Path -LiteralPath $reuse) {
+      & powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $reuse -Url $base | Out-Null
+    } else {
+      Start-Process $base
+    }
+  } catch { }
   exit 0
 }
 if ($Probe) { exit 1 }
@@ -33,7 +40,14 @@ if ($Probe) { exit 1 }
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
   if (Test-ServerReady) {
-    try { Start-Process $base } catch { }
+    try {
+    $reuse = 'D:\脚本管家\tools\open-or-refresh-web.ps1'
+    if (Test-Path -LiteralPath $reuse) {
+      & powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $reuse -Url $base | Out-Null
+    } else {
+      Start-Process $base
+    }
+  } catch { }
     exit 0
   }
   Start-Sleep -Milliseconds 1200

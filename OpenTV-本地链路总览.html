@@ -411,6 +411,7 @@
       <h3 style="margin-top:12px">页面规矩（以后照这个用）</h3>
       <div class="row"><span class="lab">①</span><b>短剧画布台就一个地址</b>：右侧对话、画布、作品都在 <code>http://127.0.0.1:41730</code> 这一个标签里，刷新即可，不需要重开。</div>
       <div class="row"><span class="lab">②</span><b>本页就是文档总入口</b>：链路、配置、排查记录、待办都在这一页，改完直接刷新，不另起页面。</div>
+      <div class="row"><span class="lab">③</span><b>所有本地网页统一复用标签刷新（2026-12-26 补齐）</b>：共用脚本 <code>D:\脚本管家\tools\open-or-refresh-web.ps1</code> 用系统界面自动化在夸克等浏览器按网页标题找已有标签——有 1 个就置前并按 Ctrl+R 刷新、顺手把同页面的多余重复标签关掉，没有才新开。已接入脚本管家所有「打开网页/打开网页界面」按钮（去掉 target="_blank" 和裸 webbrowser.open）、<code>启动脚本管家.bat</code>（已修 GBK 编码并用你的 Python313 完整路径）、画布台 <code>scripts/open-ui-when-ready.ps1</code>、DeepSeek Harness 的 <code>open-dsh-web.ps1</code>。实测：FCC 管理页从 7 个重复标签清到 1 个，连点 3 次「打开网页」与连跑 2 次管家 bat 均保持 1 个标签、进程 1 份。</div>
       <div class="row"><span class="lab">③</span>后台服务全部走「脚本管家」一个入口看状态（已在跑的服务点启动只会提示“已在运行”，不会再开新窗）。</div>
     </div>
   </section>
