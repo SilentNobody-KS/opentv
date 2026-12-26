@@ -695,6 +695,86 @@
   </section>
 
   <section>
+    <h2>三·补十五、两个「别再来一遍」：空画布改成硬拒，Free Claude Code 不再连环开网页（2026-12-26 20:40 · 已改完实测）</h2>
+    <div class="trace">
+      <h3>一、空画布：从「用话劝」升级成「直接拒」</h3>
+      <div class="row"><span class="lab">过去的做法</span>只是在强指令里写「不要建空画布」。小模型照样偶尔手快先建一张，建完又被「本轮不得再写」的规则挡住，白跑一轮、还给你留一张垃圾画布。</div>
+      <div class="row"><span class="lab">现在的做法</span>这一轮只要被判定是「多段成片」请求，<code>opentv_create_canvas</code> 和 <code>opentv_instantiate_template</code> 在工具层<b>直接抛错</b>，报错原文就写着：本轮走成片管线，请直接调 <code>opentv_film_build</code>（它自己会建好整张画布）。模型再手快也建不出来。</div>
+      <div class="row"><span class="lab">怎么判定的</span>沿用同一套成片意图词（多段 / 拼接 / 成片 / 一分钟 / 多镜头 + 视频 / 短片 / 成片 / 片），命中才拦；普通「建个画布画两张图」的请求<b>完全不受影响</b>。改动落在 <code>server/agents/turn-guard.ts</code>（新增 <code>filmIntent</code> 开关）与 <code>server/agents/runtime.ts</code>（建会话时把意图标记进去）。</div>
+      <div class="row"><span class="lab">实测</span>用真实 TurnGuard 跑了两组对照：成片意图轮次调 <code>create_canvas</code> → <b>被拦，报错指向 opentv_film_build</b>；普通轮次调同一个工具 → 正常放行（一路走到读写画布那一步）。已提交推送 <code>689d6cd</code>。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>二、Free Claude Code 重复开网页：根子是「对齐守护」在拿假数据反复重启它</h3>
+      <div class="row"><span class="lab">现象</span>一个项目跑下来，Free Claude Code 的控制台标签页被开了几十次；今天这份日志里一天出现了 <b>37 次</b>服务启动记录（每次启动都会自动开一个新标签）。</div>
+      <div class="row"><span class="lab">根因（两层叠在一起）</span>① 程序自带「启动后打开控制台」默认开着；② 本机的「本地模型地址对齐」守护每 20 秒对一次账，而它把<b>进程表里出现的端口</b>当成真实地址——显存互斥切换时 8080 直连和 8091 路由代理会来回跳，于是它每隔一两分钟就杀掉 Free Claude Code 再重起一次。<b>一次重启 = 一个新标签</b>，所以是几十次。</div>
+      <div class="row"><span class="lab">改法①</span>关掉自动开页：控制台配置项 <code>FCC_OPEN_BROWSER=false</code>（写进它自己的托管配置，重启也不回弹）；以后要看得闲时点脚本管家的「打开网页」，走的是复用同一标签那套。</div>
+      <div class="row"><span class="lab">改法②</span>对齐守护重写：<b>只认探测通过（/v1/models 真能回话）的端口</b>，进程表残留一律不算；发现不一致先走控制台的<b>热改接口</b>（<code>/admin/api/config/apply</code>）换地址，<b>不杀进程、不重启、不开网页</b>；真需要重启时每小时最多 2 次，且子进程强制带 <code>FCC_OPEN_BROWSER=false</code>；也不再往系统用户变量里写模型地址（写死会锁住配置项，只能靠重启改）。</div>
+      <div class="row"><span class="lab">实测</span>故意把地址指到一个没人用的端口 → 守护一轮就把地址热改回 <code>http://127.0.0.1:8080/v1</code>，<b>进程号不变（没重启）</b>，浏览器窗口列表前后完全一致（<b>没开新标签</b>）。守护现只剩 1 个实例，日志首轮状态 <code>ok</code>，不再来回抖。</div>
+      <div class="row"><span class="lab">顺带说清</span>8091 不是野端口，是本机 <code>ai-router</code> 代理（pythonw，指向同一个 8080 模型），8080 是直连。两个都算健康入口，所以守护认哪个都不再折腾。</div>
+      <div class="row"><span class="lab">文件</span><code>D:\脚本管家\tools\align-local-model.ps1</code>（已重写，UTF-8 BOM）；日志 <code>D:\脚本管家\tools\align-local-model.log</code>。守护仍是一个实例、每 30 秒看一次。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>怎么验证它真的不再烦你</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>看标签页：跑项目时不再冒出第二个「Free Claude Code Admin」标签；要开就一次，之后再点还是这一个（会自动刷新）。</div>
+      <div class="row"><span class="lab">·</span>看日志：<code>align-local-model.log</code> 里出现「热改对齐…（未重启、未开网页）」是正常；再看到「需要重启 fcc」说明遇到必须重启的改动，且一小时最多两次。</div>
+      <div class="row"><span class="lab">·</span>看画布：成片请求跑完后，项目里只应剩一张成片画布，不该再多出空白画布。</div>
+    </div>
+    <div class="note" style="margin-top:14px">
+      <b>补：本轮（22:00 后）又抓到的两条，已在下面「三·补十六」写完</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>「双机甲大战（20秒）」那次 25 步全红、没出片：不是模型坏，是<b>成片意图词太窄</b>＋旧规则「建完画布本轮不许再写」，两刀叠加把整轮冻死。</div>
+      <div class="row"><span class="lab">·</span>起跑时把画布 id 填成旧的 61 秒片画布：已给 <code>film_start</code> 加「本轮新建的画布优先」，填错也拉回新画布。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补十六、它自己跑通了：双机甲大战（20 秒）四段一次过，且连「模型被让位」也不会哑掉（2026-12-26 22:45 · 已成片）</h2>
+    <div class="trace">
+      <h3>一、你截图那次的真因（25 步、七条工具失败、只留一张空画布）</h3>
+      <div class="row"><span class="lab">①</span>「双机甲大战（20秒）」这句话里没有「多段 / 拼接 / 一分钟」这些词，<b>没命中成片意图</b>，于是没走成片管线，走了手工搭图路线。</div>
+      <div class="row"><span class="lab">②</span>手工路线里它先建了个空画布，而旧规则写着「新建画布后本轮不得再读写」——于是 <code>write_canvas_file</code>、<code>get_canvas</code>、<code>get_node</code>、<code>run_workflow</code> 全部被工具层拒掉，就是那七条红字。</div>
+      <div class="row"><span class="lab">③</span>被冻住后它又新建一张空画布想绕开，依旧被冻，最后模型自己也没话可说 → 「未收到助手的最终总结」。</div>
+      <div class="row"><span class="lab">改法</span>建画布后<b>不再冻结</b>，改为把本轮目标<b>重绑定</b>到这张新画布并允许继续读写（对新画布放行、写旧画布仍被拒，已单测）；成片意图词补上「秒 / 分钟 / 大战 / 对战 / 变身」，20 秒这种说法也能命中。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>二、第二个坎：起跑时把画布 id 填成旧片（跑到 61 秒那条老片上去了）</h3>
+      <div class="row"><span class="lab">现象</span>它正确调了 <code>film_build</code> 拿到新画布 <code>canvas-7-3d47</code>，紧接着 <code>film_start</code> 却传了 <b><code>canvas-6-da21</code></b>（那条 61 秒机甲变身·练剑的老画布），后台真的开始重渲老片。已当场取消（老成片文件带新时间戳命名，不会被覆盖，文件仍在）。</div>
+      <div class="row"><span class="lab">改法</span><code>filmCanvasId()</code> 改成<b>本轮刚建的画布优先</b>：只要这张新画布还没跑过、而模型传的是别的成片画布，就把它拉回新画布。小模型爱复述前面见过的老 id，这一层兜住。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>三、第三个坎（这轮新发现）：成片一开始渲染，本地大模型就被让位，于是「又没总结」</h3>
+      <div class="row"><span class="lab">根因</span>起跑瞬间出片引擎抢显存，显存双模式守护按设计把本地大模型卸掉（日志 22:23:22 <code>phase=yielding</code>）；可这一轮还要再用一次模型来「写总结」，模型没了 → 报 <code>Model request failed.</code>。用户看到的就是「跑是跑了，但没人回话」。</div>
+      <div class="row"><span class="lab">改法</span>不再依赖模型说最后一句话：<code>film_start</code> 成功时把「画布 / 任务号 / 镜头数」记到本轮守卫上，本轮若因模型掉线而中断，<b>由服务端直接生成一句汇报</b>并正常收尾（会话状态回到空闲，不再是失败）。文案模板在 <code>server/agents/turn-summary.zh-CN.json</code>。</div>
+      <div class="row"><span class="lab">实测</span>用「用 smoke-1shot 预设出一段 3 秒验证片」实跑：<code>film_presets</code> → <code>list_assets</code> → <code>film_build</code>（<code>canvas-8-5544</code>）→ <code>film_start</code> → 会话 <b>idle</b>，最后一条助手消息是「已开工：在画布 canvas-8-5544 上按 1 个镜头依次生成并自动拼接成片，任务号 film-edb1cff2…」——模型掉了也照样汇报。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>四、成片：双机甲大战（20 秒四段）</h3>
+      <table class="row">
+        <tr><th>项目</th><th>结果</th></tr>
+        <tr><td>画布</td><td><code>canvas-7-3d47</code>「双机甲大战（20 秒四段）」，6 节点 / 4 镜头 + 编辑器</td></tr>
+        <tr><td>预设</td><td><code>dual-mech-duel</code>：对峙 → 拔剑刃口点亮 → 光刃对撞 → 冲击波过、胜者立姿</td></tr>
+        <tr><td>规格</td><td>1280×720 · 24fps · <b>20.69 秒</b> · 9.22 MB（h264+aac）</td></tr>
+        <tr><td>四段耗时</td><td>shot-01 22:27、shot-02 22:32、shot-03 22:36、shot-04 22:41，<b>四段全部一次通过</b>，每段约 4~5 分钟，全程约 18 分钟</td></tr>
+        <tr><td>成片文件</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798296060751-1c3f3962-a866-4211-9b0a-44681ca1049c.mp4">final-1798296060751-1c3f3962-a866-4211-9b0a-44681ca1049c.mp4</a></td></tr>
+        <tr><td>四段源片</td><td><a href="file:///D:/项目/龙城飞渡/assets/videos/shot-01-1-33c2e7.mp4">shot-01-1-33c2e7.mp4</a> · <a href="file:///D:/项目/龙城飞渡/assets/videos/shot-02-1-1a4324.mp4">shot-02-1-1a4324.mp4</a> · <a href="file:///D:/项目/龙城飞渡/assets/videos/shot-03-1-18ab7e.mp4">shot-03-1-18ab7e.mp4</a> · <a href="file:///D:/项目/龙城飞渡/assets/videos/shot-04-1-1c5078.mp4">shot-04-1-1c5078.mp4</a></td></tr>
+        <tr><td>怎么用出来的</td><td>对话栏只发一句「双机甲大战（20秒）」，它自己挑预设、自己建画布、自己起跑、自己拼接</td></tr>
+      </table>
+      <div class="row" style="margin-top:8px"><span class="lab">取舍</span>20 秒这条按「短平快验证链路」用：四段、每段 5 秒、480p 出图后拼 720p。要画面更稳、背景更连续的长片，仍走 <code>henshin-duel</code>（8 段 ≈61 秒）那条，单条成本高、约一小时。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>五、这轮顺手清掉的东西</h3>
+      <div class="row"><span class="lab">删画布</span><code>canvas-6-d8f3</code>（跑错画布那次留下的重复 20 秒画布，没成片）、<code>canvas-8-5544</code>（刚才用来验证「自汇报」的 3 秒试片，已取消渲染）。</div>
+      <div class="row"><span class="lab">留下</span><code>canvas-7-3d47</code>（20 秒成片）、<code>canvas-6-da21</code>（61 秒机甲变身·练剑）、<code>canvas-3-c774</code>（旧一分钟片）、<code>canvas-4-a734</code>（自检）、示例与主画布。</div>
+      <div class="row"><span class="lab">代码</span>提交 <code>ace9788</code>（本轮：起跑画布优先 + 掉线自汇报）与 <code>01c3ec2</code>（重绑定 + 意图词 + 20 秒预设），均已推 <code>main</code>。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -986,8 +1066,12 @@
       <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。<b>2026-12-26 补</b>：双参考图置景/变身镜头走同一条 ComfyUI 渠道的 <code>local/minimax-h3-v3</code>（Singularity V3）或 <code>local/minimax-h3-ref2v-official</code>（稳脸兜底），画布和对话栏都能直接选，详见「三·补十一」。三条都在本机、零成本。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
       <li><b>2026-12-26 已落地</b>：一分钟成片升级成「画布台自己跑」——对话栏一句话即可建图、逐段出片、失败重拍、自动拼接，起跑不需要点确认，详见「三·补十三」。可选延伸：① 把「背景统一成同一个雨夜天台」写进预设的每段提示词（改 JSON 即可，下次调用生效）；② 再做一个「古装 / 都市 / 赛博」预设，换题材不用重新搭图。</li>
-      <li><b>2026-12-26 20:15 已验收</b>：对话栏一句原话，画布台自己挑预设、自己建 12 节点画布、自己起跑 8 段、自己拼接出片（61.198 秒 / 26.01 MB），事后再发一句「继续」它自己读状态汇报，详见「三·补十四」。下一步两件：① 编排大脑可切云端渠道（本地 35B 在出片时只剩 4 token/秒，结尾易报 Model request failed）；② 工具层直接拒绝「一轮里第二次建空画布」，从根上堵住它乱建画布。</li>
+      <li><b>2026-12-26 20:15 已验收</b>：对话栏一句原话，画布台自己挑预设、自己建 12 节点画布、自己起跑 8 段、自己拼接出片（61.198 秒 / 26.01 MB），事后再发一句「继续」它自己读状态汇报，详见「三·补十四」。下一步：编排大脑可切云端渠道（本地 35B 在出片时只剩 4 token/秒，结尾易报 Model request failed）。</li>
+      <li><b>2026-12-26 20:40 已改完</b>：① 成片请求里「先建空画布」由工具层硬拒（已单测，普通轮次不受影响）；② Free Claude Code 不再连环开网页，根因是本地模型地址对齐守护拿进程表假端口反复重启它（今日 37 次启动 → 37 个标签），现改为只认探测通过的端口 + 控制台热改 + 每小时最多重启 2 次 + 关闭自动开页，详见「三·补十五」。</li>
+      <li><b>2026-12-26 22:45 已跑通并成片</b>：「双机甲大战（20秒）」一句话 → 自己挑 <code>dual-mech-duel</code> 预设、自己建 <code>canvas-7-3d47</code>、四段一次过、拼成 20.69 秒 / 9.22 MB 成片，详见「三·补十六」。同轮修掉三处：建画布后不再冻结（重绑定）、起跑画布以本轮新建的优先（防跑老片）、模型被显存让位时由服务端自己汇报（不再出现「未收到最终总结」）。</li>
+      <li>下一步可选（等你有空定）：① 编排大脑是否切云端渠道——本地 35B 出片时约 4 token/秒，且起跑后会被让位，长轮次仍慢；② 20 秒快片与 61 秒长片的取舍规则（快验证用 20 秒四段，要连续背景走 8 段长片）；③ 是否把「雨夜天台」写死进每段提示词，让背景更连续。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
+
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
       <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。<b>2026-12-25 更新</b>：出片段落由 OpenTV 主动让位大模型、出完立刻回拉，并在让位期间对本地文本路由做重试，因此「出片时对话被截断」已不再发生；显存守护误判（把大模型自己的显存当成引擎忙）也已修掉，不再反复互踢。</li>
       <li>重启验证：开机后识别服务、画布台、显存守护、出片引擎能否按登记链路自动拉起，需在一次真实重启后复核。</li>
