@@ -1,0 +1,26 @@
+{
+  "id": "smoke-1shot",
+  "version": 1,
+  "name": "自检·单镜头（约 3 秒）",
+  "summary": "One short reference shot plus the stitcher, used to prove the film runner end to end without burning a full hour.",
+  "aspectRatio": "16:9",
+  "resolution": "480p",
+  "durationSec": 3,
+  "refs": [
+    {
+      "key": "armor",
+      "label": "素材·机甲形态",
+      "prompt": "<Picture 1> defines the armored battle form: black and crimson plating, a V-shaped red visor and a greatsword."
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-01",
+      "label": "01 · 面罩点亮特写",
+      "mode": "reference-to-video",
+      "durationSec": 3,
+      "refKeys": ["armor"],
+      "prompt": "summary: Close-up as the V-shaped visor ignites with red light.\nretention_analysis: Armor plating and helmet shape must match <Picture 1>.\ndetailed_description: Tight close-up on the helmet, the V-shaped visor flickering then igniting crimson, rain droplets on the plating, neon rim light, shallow depth of field, 16:9.\noverall_soundscape: Electrical crackle, rain.\nnon_diegetic_music: Single low synth hit."
+    }
+  ]
+}

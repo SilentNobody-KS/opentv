@@ -179,6 +179,9 @@ import { lazyInteractive, mountLazyInteractive } from './interactive/lazy.ts';
 import { HttpJobs, archiveDisposition, operationFailure, type JobLimits } from './workflows/http-jobs.ts';
 import { editorDimensions, editorRenderSettings } from './workflows/editor-render.ts';
 import { NodeValidationError, WorkflowExecutor } from './workflows/executor.ts';
+import { buildFilmCanvasFromPreset } from './film/build.ts';
+import { listFilmPresets } from './film/plan.ts';
+import { getFilmRunner } from './film/runner.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -1138,6 +1141,67 @@ export async function createServer(
       },
     });
     return c.json({ canvas });
+  });
+
+  api.get('/projects/:id/films/presets', async (c) => {
+    c.req.param('id');
+    return c.json({ presets: await listFilmPresets() }, 200, { 'Cache-Control': 'no-store' });
+  });
+
+  api.post('/projects/:id/films', async (c) => {
+    const projectId = c.req.param('id');
+    const body = (await c.req.json()) as {
+      presetId?: string;
+      assets?: Record<string, string>;
+      name?: string;
+      aspectRatio?: AspectRatio;
+      resolution?: string;
+    };
+    if (!body.presetId?.trim()) return c.json({ error: 'presetId is required' }, 400);
+    const result = await buildFilmCanvasFromPreset(store, {
+      projectId,
+      presetId: body.presetId.trim(),
+      assets: body.assets ?? {},
+      ...(body.name?.trim() ? { name: body.name.trim() } : {}),
+      ...(body.aspectRatio ? { aspectRatio: body.aspectRatio } : {}),
+      ...(body.resolution?.trim() ? { resolution: body.resolution.trim() } : {}),
+    });
+    emitEvent({
+      type: 'canvas:updated',
+      projectId,
+      canvasId: result.canvas.id,
+      payload: { canvas: result.canvas },
+    });
+    return c.json({ canvas: result.canvas, summary: result.summary, shotCount: result.shotCount }, 201);
+  });
+
+  api.post('/projects/:id/films/:cid/run', async (c) => {
+    const projectId = c.req.param('id');
+    const canvasId = c.req.param('cid');
+    // fail-open: a run request without a JSON body means "use the defaults".
+    const body = (await c.req.json().catch(() => ({}))) as { retries?: number; presetId?: string };
+    const runner = getFilmRunner({ store, executor });
+    const run = await runner.start({
+      projectId,
+      canvasId,
+      retries: typeof body.retries === 'number' ? body.retries : 1,
+      ...(body.presetId?.trim() ? { presetId: body.presetId.trim() } : {}),
+    });
+    return c.json({ run }, run.shots.every(shot => shot.status === 'completed') ? 200 : 202);
+  });
+
+  api.get('/projects/:id/films/:cid/run', async (c) => {
+    const projectId = c.req.param('id');
+    const canvasId = c.req.param('cid');
+    const run = await getFilmRunner({ store, executor }).latestRun(projectId, canvasId);
+    return c.json({ run: run ?? null }, 200, { 'Cache-Control': 'no-store' });
+  });
+
+  api.post('/projects/:id/films/:cid/run/cancel', async (c) => {
+    const projectId = c.req.param('id');
+    const canvasId = c.req.param('cid');
+    const run = await getFilmRunner({ store, executor }).cancel(projectId, canvasId);
+    return c.json({ run: run ?? null });
   });
 
   api.post('/projects/:id/canvases/:cid/duplicate', async (c) => {

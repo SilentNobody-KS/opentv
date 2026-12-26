@@ -1,0 +1,93 @@
+{
+  "id": "henshin-duel",
+  "version": 1,
+  "name": "机甲变身 · 练剑（一分钟多段）",
+  "summary": "Human form transforms into an armored swordswoman, draws a light blade and runs a short duel kata on a rainy neon rooftop. Eight shots, stitched to about one minute.",
+  "aspectRatio": "16:9",
+  "resolution": "480p",
+  "durationSec": 8,
+  "refs": [
+    {
+      "key": "hero",
+      "label": "素材①·人类形象",
+      "prompt": "<Picture 1> defines the woman: her face, long dark hair, pale skin and calm expression."
+    },
+    {
+      "key": "armor",
+      "label": "素材②·机甲形态",
+      "prompt": "<Picture 2> defines the armored battle form: black and crimson plating, a V-shaped red visor, a ponytail emerging from the helmet and a greatsword."
+    },
+    {
+      "key": "wardrobe",
+      "label": "素材③·礼服造型",
+      "prompt": "<Picture 3> defines her human-form wardrobe: white satin blouse, black tailored blazer, black skirt, black heels, pearl earrings."
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-01",
+      "label": "01 · 雨夜城市与机甲残骸（空镜）",
+      "mode": "text-to-video",
+      "provider": "freevideo",
+      "durationSec": 5,
+      "refKeys": [],
+      "prompt": "summary: An empty rain-soaked rooftop above a neon megacity, the ruined silhouette of a giant mecha leaning against the skyline in the distance.\ndetailed_description: Slow aerial drift down toward the rooftop, rain streaks catching magenta and cyan neon, wet concrete reflections, steam vents, anamorphic 16:9, cinematic establishing shot, no people.\noverall_soundscape: Heavy rain, distant traffic hum, a low mechanical groan from the wreck.\nnon_diegetic_music: Sparse synth drone with a rising pulse."
+    },
+    {
+      "id": "shot-02",
+      "label": "02 · 礼服形态抬头看机甲（P1+P3）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["hero", "wardrobe"],
+      "prompt": "summary: She stands on the rain-soaked rooftop in human form and looks up at the ruined mecha above the city.\nretention_analysis: Keep <Picture 1> facial identity in every frame and keep the exact wardrobe and accessories from <Picture 3>.\ndetailed_description: Slow push-in from behind her shoulder to a three-quarter view, rain lit by neon, wind lifting her hair, she raises her chin toward the giant machine, reflective puddles, anamorphic 16:9, cinematic film still.\noverall_soundscape: Rain on concrete, distant traffic hum, low mechanical groan from the wreck.\nnon_diegetic_music: Sparse synth drone with a rising pulse."
+    },
+    {
+      "id": "shot-03",
+      "label": "03 · 金色纹路亮起、装甲自手臂生成（P1+P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["hero", "armor"],
+      "prompt": "summary: Golden circuitry ignites across her neck and collarbone while armor plates grow along her arm.\nretention_analysis: Her face must stay identical to <Picture 1>; the plating and crimson glow must match <Picture 2>.\ndetailed_description: Tight close-up on her throat and shoulder, hair lifting, thin gold veins of light spreading under the skin, then black and crimson armor plates sliding into place along the forearm, micro sparks, shallow depth of field, neon rim light, 16:9.\noverall_soundscape: Rising electrical hum, metallic click of plates locking, rain.\nnon_diegetic_music: Percussive build with a rising synth riser."
+    },
+    {
+      "id": "shot-04",
+      "label": "04 · 全身合体、V 形面罩点亮（P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["armor"],
+      "prompt": "summary: The transformation completes as the full armor locks over her body and the V-shaped visor ignites.\nretention_analysis: Armor silhouette, plating layout, crimson seams and the ponytail must match <Picture 2> exactly.\ndetailed_description: Low hero angle, armor plates sealing across her chest and legs, checkerboard steel catching neon, the black helmet crest forming from her hair, then the V-shaped visor flashing red, sparks drifting, rain streaking, anamorphic 16:9.\noverall_soundscape: Heavy metallic locking, electrical crackle, rain.\nnon_diegetic_music: Low brass hit with a sustained synth chord."
+    },
+    {
+      "id": "shot-05",
+      "label": "05 · 拔剑、光刃点燃（P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["armor"],
+      "prompt": "summary: She draws the greatsword and the blade ignites with crimson light.\nretention_analysis: Armor and greatsword design must stay identical to <Picture 2>.\ndetailed_description: Low angle on her hip and hand, the massive blade sliding free of its sheath with a metallic ring, crimson energy crawling from the guard to the tip, red light washing over wet armor, rain droplets vaporizing, steam rising, 16:9.\noverall_soundscape: Long metallic draw, ignition roar, rain.\nnon_diegetic_music: Sharp percussion accents under a rising drone."
+    },
+    {
+      "id": "shot-06",
+      "label": "06 · 横斩、光刃拖尾（P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["armor"],
+      "prompt": "summary: She steps in and delivers one clean horizontal slash that leaves a crimson light trail.\nretention_analysis: Keep the armor plating and helmet visor identical to <Picture 2> in every frame.\ndetailed_description: Medium shot tracking her pivot, weight driving through the hips, the blade sweeping a wide crimson arc that lingers in the rain, sparks scattering off wet concrete, capes of steam, neon skyline behind, steady camera, 16:9.\noverall_soundscape: Blade whoosh, spark crackle, rain burst.\nnon_diegetic_music: Tight percussive hits on the impact."
+    },
+    {
+      "id": "shot-07",
+      "label": "07 · 两记斜斩后巨剑插地（P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["armor"],
+      "prompt": "summary: Two crisp diagonal cuts, then she plants the greatsword into the rooftop and drops into a low guard.\nretention_analysis: Armor plating, ponytail and greatsword must stay identical to <Picture 2> throughout.\ndetailed_description: Night rooftop in the rain, wet dark concrete, neon city skyline glowing behind her in a deep blue palette, steady medium shot with a slight slow orbit, two tight diagonal cuts, then she drives the blade into the concrete and holds it there, sparks and dust rising around the blade root, crimson seams pulsing, rain lit by red light, keep the frame on her upper body and blade.\noverall_soundscape: Two blade whooshes, a concrete crunch, settling debris, rain, breathing.\nnon_diegetic_music: Tight percussion pulse."
+    },
+    {
+      "id": "shot-08",
+      "label": "08 · 收剑立姿英雄镜头（P2）",
+      "mode": "reference-to-video",
+      "durationSec": 8,
+      "refKeys": ["armor"],
+      "prompt": "summary: She rises into a hero stance with the greatsword grounded, holding the pose as the city glows behind her.\nretention_analysis: Armor, visor and sword must match <Picture 2> through the final frame.\ndetailed_description: Slow pull-back to a wide hero shot on the rooftop, she stands tall with the tip of the greatsword resting on the concrete, crimson seams pulsing with her breathing, neon skyline bokeh behind, rain falling, steam curling off the armor, anamorphic 16:9, cinematic ending frame.\noverall_soundscape: Rain, distant city hum, armor servo settling.\nnon_diegetic_music: Warm sustained synth chord fading out."
+    }
+  ]
+}

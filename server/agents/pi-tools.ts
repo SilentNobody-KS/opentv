@@ -19,7 +19,7 @@ import type { OpenTvAgentTool, OpenTvToolResult } from './pi-contract.ts';
 const executionOrExport = new Set([
   'opentv_run_node', 'opentv_run_workflow', 'opentv_cancel_job', 'opentv_stitch_video',
   'opentv_extract_entities', 'opentv_export_project', 'opentv_build_3d_sculta', 'opentv_render_3d_views',
-  'opentv_interactive_export',
+  'opentv_interactive_export', 'opentv_film_start', 'opentv_film_cancel',
 ]);
 
 // Confirmation is static per tool. A batch may replace the entire graph.
@@ -33,6 +33,7 @@ const canvasWrites = new Set([
   'opentv_create_canvas', 'opentv_add_node', 'opentv_update_node', 'opentv_delete_node',
   'opentv_connect_nodes', 'opentv_disconnect_nodes', 'opentv_batch_build_workflow',
   'opentv_run_node', 'opentv_run_workflow', 'opentv_instantiate_template', 'opentv_stage_update',
+  'opentv_film_build',
 ]);
 
 type Args = Record<string, unknown>;

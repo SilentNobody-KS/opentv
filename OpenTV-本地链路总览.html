@@ -518,6 +518,120 @@
   </section>
 
   <section>
+    <h2>三·补十二、画布台自己产出一条「机甲变身 · 练剑」一分钟片（2026-12-26 · 已出片）</h2>
+    <div class="trace">
+      <h3>结论先说：整条片从导素材到拼接成片，全部由画布台的节点自己跑完，中间没有手点 ComfyUI、没有手点 FreeVideo</h3>
+      <div class="row"><span class="lab">·</span>用的就是你给的三张素材：黑裙女子设定图（人物）、黑红机甲设定图（装甲形态）、白衬衫黑西装双景肖像（礼服形态）。三张各挂成「图片节点」，用<b>参考图连线</b>喂给视频节点，两条参考图就是提示词里的 <code>&lt;Picture 1&gt;</code> / <code>&lt;Picture 2&gt;</code>。</div>
+      <div class="row"><span class="lab">·</span>成片画布：<b>「机甲变身 · 练剑（一分钟成片）」</b>（画布 id <code>canvas-3-c774</code>，项目「我的短剧项目」），共 <b>12 个节点 / 17 条连线</b>：3 个素材节点 + 8 个镜头节点 + 1 个拼接节点。想复看或改镜头，直接在画布里点。</div>
+      <div class="row"><span class="lab">·</span>成品：<b>1280×720 / 61.2 秒 / 24 MB / 带音轨</b>，源片段是「V3 的 864×480」和「FreeVideo 的 1344×768」两种规格混编，拼接节点自动统一尺寸，没有黑边也没有拉伸。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798266432639-afb82420-c535-417d-9a0a-282e627880be.mp4" title="点击播放成片">★ 成片 mp4（61.2 秒 · 1280×720 · 24MB）</a>
+      </div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>FreeVideo 和 Singularity V3 怎么搭配（这次是这么分工的）</h3>
+      <div class="row"><span class="lab">原则</span><b>V3 管「有人、有装甲、有动作」的戏</b>，<b>FreeVideo 管「没人露脸的环境空镜与转场」</b>。原因很简单：V3 能同时认两张参考图（人物 + 装甲），但一条要 8 分钟左右；FreeVideo 只能带一张参考图、但 4 分钟出一条、还是 1344×768，而且成片自动进 FreeVideo 作品库。</div>
+      <table>
+        <thead><tr><th>镜头</th><th>内容</th><th>用哪条通道</th><th>参考图</th><th>实测耗时</th></tr></thead>
+        <tbody>
+          <tr><td>shot-01</td><td>雨夜霓虹城市 + 天台 + 远处机甲残骸（空镜，5 秒）</td><td><code>local/minimax-h3-agent</code>（FreeVideo）</td><td>无（纯文生）</td><td>250 秒</td></tr>
+          <tr><td>shot-02</td><td>礼服形态在雨中天台抬头看机甲</td><td><code>local/minimax-h3-v3</code></td><td>①人物 + ③礼服</td><td>480 秒</td></tr>
+          <tr><td>shot-03</td><td>颈部金色纹路亮起、装甲自手臂生成</td><td><code>local/minimax-h3-v3</code></td><td>①人物 + ②机甲</td><td>470 秒</td></tr>
+          <tr><td>shot-04</td><td>全身合体、V 形红光面罩点亮</td><td><code>local/minimax-h3-v3</code></td><td>②机甲</td><td>470 秒</td></tr>
+          <tr><td>shot-05</td><td>拔剑、光刃点燃</td><td><code>local/minimax-h3-v3</code></td><td>②机甲</td><td>470 秒</td></tr>
+          <tr><td>shot-06</td><td>横斩、光刃拖尾</td><td><code>local/minimax-h3-v3</code></td><td>②机甲</td><td>470 秒</td></tr>
+          <tr><td>shot-07</td><td>两记斜斩 → 巨剑插进天台 → 低位持剑（重拍后定稿）</td><td><code>local/minimax-h3-v3</code></td><td>②机甲</td><td>480 秒 × 2 次</td></tr>
+          <tr><td>shot-08</td><td>收剑立姿英雄镜头 + 城市灯光</td><td><code>local/minimax-h3-v3</code></td><td>②机甲</td><td>470 秒</td></tr>
+          <tr><td>拼接</td><td>8 段按入边顺序自动接片、统一 1280×720</td><td>画布拼接节点</td><td>—</td><td>8 秒</td></tr>
+        </tbody>
+      </table>
+      <div class="row"><span class="lab">·</span>全片总耗时约 <b>65 分钟</b>（V3 七段约 55 分钟 + FreeVideo 4 分钟 + 拼接 8 秒），全程零成本。每段跑完自动给显存做一次碎片释放；切 FreeVideo 前先把 ComfyUI 的模型卸掉，再拉起 FreeVideo，没出现两个引擎抢 12G 显存。</div>
+      <div class="row"><span class="lab">·</span>一句话记法：<b>要认角色/认装甲/有打斗 → V3；要快、要空镜、要进作品库 → FreeVideo；一条片 7:3 左右混着用最划算。</b></div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>翻车与修法（这次真遇到了，也已经修完）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">①</span>首版成片 48 秒处画面崩坏：装甲腿变成裸腿加运动鞋、面罩被切成两半。原因是那一段写了「快速旋转 + 大量碎屑 + 全身低机位」，480p 下这种高速旋转最容易把四肢生成坏。</div>
+      <div class="row"><span class="lab">②</span>改法不是降低标准，而是换动作设计：改成「两记干脆斜斩 → 巨剑插进天台 → 低位持剑喘息，镜头只框上半身和剑，火花收在剑根」。重拍 480 秒后一次通过，装甲、面罩、剑身全部完整。</div>
+      <div class="row"><span class="lab">③</span>第一次重拍虽然人物没崩，但背景变成了阴天白昼，和前后两段雨夜霓虹接不上。于是把「雨夜天台 + 霓虹天际线 + 深蓝色调」写进提示词再拍一次，才有了现在这版夜景。</div>
+      <div class="row"><span class="lab">④</span>拼接节点重跑只花 8 秒，所以以后<b>改一段不用重跑全片</b>，改完那一段直接重新拼接即可——这条经验值得记住。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>成片关键帧（点图可看原图）</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-01-city.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-01-city.jpg" style="width:210px;border-radius:8px" alt="00:03 雨夜霓虹城市与机甲残骸空镜"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-02-rooftop.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-02-rooftop.jpg" style="width:210px;border-radius:8px" alt="00:12 礼服形态雨中天台抬头"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-03-armor.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-03-armor.jpg" style="width:210px;border-radius:8px" alt="00:22 全身合体完成、V 形面罩点亮"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-04-draw.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-04-draw.jpg" style="width:210px;border-radius:8px" alt="00:30 拔剑、光刃点燃"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-05-slash.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-05-slash.jpg" style="width:210px;border-radius:8px" alt="00:38 雨中持剑走位"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-06-plant.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-06-plant.jpg" style="width:210px;border-radius:8px" alt="00:52 巨剑插地、低位持剑（重拍后）"></a>
+        <a href="file:///D:/项目/龙城飞渡/assets/images/film-still-07-hero.jpg" title="点击查看原图"><img src="file:///D:/项目/龙城飞渡/assets/images/film-still-07-hero.jpg" style="width:210px;border-radius:8px" alt="00:58 收势英雄镜头"></a>
+      </div>
+      <div class="row" style="margin-top:10px"><span class="lab">说实话</span>两件还没做到满分的事：<b>一是各段的背景不完全连续</b>（有的段落在雨中天台、有的落在金属舱内），因为每段是独立生成的；<b>二是脸只做到「像」，不是像素级一致</b>，这是 480p 下的常态。要统一场景，就在每段提示词里加同一句背景描述再逐段重拍；要更稳的脸，可以换官方 Ref2VA 兜底。</div>
+      <div class="row"><span class="lab">·</span>各段源片都在 <code>D:\项目\龙城飞渡\assets\videos\</code>（shot-01 … shot-08 与 final-…），单段想单独发抖音/小红书可以直接拿去用。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补十三、一句话成片：画布台自己跑完整条片，不用人当调度员（2026-12-26 · 冒烟已实测）</h2>
+    <div class="trace">
+      <h3>结论先说：上一条一分钟片是「我调它的接口一步步指挥」，现在升级成「画布台自己按预设跑完」</h3>
+      <div class="row"><span class="lab">·</span>区别在哪：上一版每个节点谁先跑、跑完谁接谁、失败了重拍哪一段，全是我这一侧发指令。现在这套编排固定进了后端，画布台的对话栏只要说一句「用我上次那三张素材出一条机甲变身练剑的一分钟片」，它自己就能：建画布 → 挂参考图 → 逐段出片 → 失败的段自动重拍 → 自动拼接成片。</div>
+      <div class="row"><span class="lab">·</span>关键设计：出片任务<b>在后台自己排队跑</b>，不占对话。所以可以一边聊天一边等片，跑一小时也不会把对话卡死；对话中断、页面关掉都不影响后台继续跑。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>对话栏能用的五个动作（工具名 / 干什么）</h3>
+      <table>
+        <thead><tr><th>工具</th><th>作用</th><th>要不要花时间或算力</th></tr></thead>
+        <tbody>
+          <tr><td><code>opentv_film_presets</code></td><td>列出内置成片预设：几段、总时长、需要哪几张参考图</td><td>不花，纯读</td></tr>
+          <tr><td><code>opentv_film_build</code></td><td>按预设建一张已连好线的画布（素材节点 + 每段视频节点 + 拼接节点），全部待机</td><td>不花，零生成</td></tr>
+          <tr><td><code>opentv_film_start</code></td><td>按镜头顺序逐个开跑，失败的段自动重拍，跑完自动拼接</td><td>花时间，后台跑</td></tr>
+          <tr><td><code>opentv_film_status</code></td><td>查进度：第几段在跑、每段跑了几次、成片路径</td><td>不花</td></tr>
+          <tr><td><code>opentv_film_cancel</code></td><td>中途叫停；已经跑完的段留在画布上可以接着用</td><td>不花</td></tr>
+        </tbody>
+      </table>
+      <div class="row"><span class="lab">省事的地方</span>这五个动作里，<b>只有「看完要不要点确认」这件事被特意去掉了</b>——起跑不需要点确认，所以你出门办事、不在电脑前，它也能自己跑完。叫停和重拍都在画布上，随时能接手。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>内置预设（想改镜头就改预设文件，不用改代码）</h3>
+      <table>
+        <thead><tr><th>预设</th><th>内容</th><th>段数 / 总时长</th><th>需要哪些素材</th></tr></thead>
+        <tbody>
+          <tr><td><code>henshin-duel</code></td><td>机甲变身 · 练剑（一分钟多段）：空镜 → 礼服抬头 → 装甲生成 → 合体面罩亮 → 拔剑 → 横斩 → 斜斩插剑 → 收势</td><td>8 段 / 约 61 秒</td><td>人物形象图、机甲设定图、礼服造型图</td></tr>
+          <tr><td><code>smoke-1shot</code></td><td>自检单镜头：装甲面罩点亮特写，专门用来验证流程通不通</td><td>1 段 / 约 3 秒</td><td>机甲设定图</td></tr>
+        </tbody>
+      </table>
+      <div class="row"><span class="lab">存档位置</span>预设是 <code>server/film/presets/*.json</code>，每段的提示词、参考图、时长、走哪条通道都在里面；改完下次调用立刻生效（每次从磁盘读，无缓存）。</div>
+      <div class="row"><span class="lab">通道分工</span>沿用上一条片的经验：<b>有人有装甲有打斗 → Singularity V3</b>（能同时认两张参考图）；<b>空镜和转场 → FreeVideo</b>（快、1344×768、自动进作品库）。预设里已经按这个分好了，不用每次重新想。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>实测记录（2026-12-26 18:00，用单镜头自检预设跑通全链路）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">①</span>建图：<code>POST /api/projects/{id}/films</code> 返回画布 <code>canvas-4-a734</code>，<b>3 个节点 / 2 条连线</b>（素材 → 视频 → 拼接），节点全部待机，零生成、零成本。</div>
+      <div class="row"><span class="lab">②</span>起跑：<code>POST .../films/canvas-4-a734/run</code> 立刻返回 <code>status=running</code>，不等出片就交还控制权。</div>
+      <div class="row"><span class="lab">③</span>出片：单段 3 秒实际跑 <b>141.8 秒</b>（第一次就通过，没触发重拍），随后自动拼接。</div>
+      <div class="row"><span class="lab">④</span>成品：<b>1280×720 / 3.07 秒 / 1.19 MB / 带音轨</b>，拼接无损。</div>
+      <div class="row"><span class="lab">⑤</span>状态落盘：项目目录下 <code>film-runs.json</code> 已生成，服务重启后未跑完的会被标成「被重启中断」，不会假装还在跑。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798279469877-e1624e51-dd0b-42be-816d-936dee4ba291.mp4" title="点击播放自检成片">★ 自检成片 mp4（3.07 秒 · 1280×720）</a>
+        <a href="file:///D:/项目/龙城飞渡/film-runs.json" title="点击打开运行记录">运行记录 film-runs.json</a>
+      </div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>一句话怎么用（对话栏里直接说）</h3>
+      <div class="row"><span class="lab">示例</span>「用我上次那三张素材（人物 / 机甲 / 礼服）出一条机甲变身练剑的一分钟片」——它自己建画布、按顺序跑、失败重拍、拼好告我路径。</div>
+      <div class="row"><span class="lab">中途改主意</span>「第 7 段背景改成白天重拍」——只需要那一段的 8 分钟 + 拼接 8 秒，<b>不必重跑全片</b>。</div>
+      <div class="row"><span class="lab">说实话</span>三条边界：<b>一是预设是固定的 8 段剧本</b>，想要别的分镜要新增预设文件；<b>二是八段真跑仍要一小时左右</b>（V3 每段 8 分钟），想更快只能少段数或降分辨率；<b>三是各段背景仍靠提示词统一</b>，不是同一个三维场景连续拍的，段与段之间偶有色调跳动，靠把同一句背景描述写进每段来压。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -808,6 +922,7 @@
       <li>本地配音（TTS）：暂无本地引擎，暂留云端；后续如需纯本地再评估接入。</li>
       <li>出片主路：<b>FreeVideo Agent 接口</b>（8189 · <code>local/minimax-h3-agent</code>，1344×768 / 5 秒约 3 分 45 秒，同时进 FreeVideo 作品库）；ComfyUI 8188 导演台（<code>local/minimax-h3-comfy</code>，864×480 / 5 秒约 5 分半）保留作备选。<b>2026-12-26 补</b>：双参考图置景/变身镜头走同一条 ComfyUI 渠道的 <code>local/minimax-h3-v3</code>（Singularity V3）或 <code>local/minimax-h3-ref2v-official</code>（稳脸兜底），画布和对话栏都能直接选，详见「三·补十一」。三条都在本机、零成本。</li>
       <li>流式识别：当前为整句 SenseVoice（8083）；如需「边说边出字」的流式 Zipformer，再补流式服务（WebSocket 8770）。</li>
+      <li><b>2026-12-26 已落地</b>：一分钟成片升级成「画布台自己跑」——对话栏一句话即可建图、逐段出片、失败重拍、自动拼接，起跑不需要点确认，详见「三·补十三」。可选延伸：① 把「背景统一成同一个雨夜天台」写进预设的每段提示词（改 JSON 即可，下次调用生效）；② 再做一个「古装 / 都市 / 赛博」预设，换题材不用重新搭图。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
       <li>dsh 出片工具链路（待评估）：当前 dsh 仅文本单向，未挂 OpenTV 会话 MCP、适配器无工具回环；如需 dsh 也能边对话边跑节点出片，再补 mcp-client 插件与工具回环。</li>
       <li>大脑渠道结论（2026-12-23 实测）：本地 35B 函数调用通过，原生回环优先用本地大脑，不为大脑买云端算力；dsh / FCC 网关留作本地模型不可用时的云端兜底。<b>2026-12-25 更新</b>：出片段落由 OpenTV 主动让位大模型、出完立刻回拉，并在让位期间对本地文本路由做重试，因此「出片时对话被截断」已不再发生；显存守护误判（把大模型自己的显存当成引擎忙）也已修掉，不再反复互踢。</li>
