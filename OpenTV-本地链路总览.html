@@ -222,7 +222,7 @@
         <tr><th>角色</th><th>走哪条渠道</th><th>模型</th><th>说明</th></tr>
         <tr><td>裁判（只判轻重，不答用户）</td><td>本地聚合网关</td><td>Haiku-5-5</td><td>短二分类 JSON 输出；调用失败或解析不出档位，一律回轻档（保守）</td></tr>
         <tr><td>轻 / 中档任务</td><td>本地千问大脑</td><td>qwen36-vl</td><td>本地执行，优先省云端额度与显存</td></tr>
-        <tr><td>重档任务</td><td>官方 DeepSeek 直连</td><td>deepseek-flash</td><td>大画布梳理、剧本/分镜创作、批量铺节点、执行出片、复杂多步规划、写长工程文件；更强的 deepseek-v4-pro 可按需切换</td></tr>
+        <tr><td>重档任务</td><td>本地聚合网关</td><td>claude-sonnet-5-5</td><td>大画布梳理、剧本/分镜创作、批量铺节点、执行出片、复杂多步规划、写长工程文件；官方 DeepSeek 密钥已配好，但其在工具循环里会立即报 Model request failed，暂作 <code>@提及</code> 备选，修好工具循环兼容后可切回</td></tr>
       </table>
       <div class="flow" style="margin-top:14px">
         <div class="card">
@@ -245,7 +245,7 @@
       <div class="row"><span class="lab">·</span>前端下拉选的大脑、对话里 <code>@模型</code> 提及、手动切换渠道一律优先，后端分流只在「留在本地默认」时接管。</div>
       <div class="row"><span class="lab">·</span>本地轻档调用失败（不可达 / 凭据 / 报错）时，本轮自动切到云端重档渠道重试一次；云端再失败才整单报错。</div>
       <div class="row"><span class="lab">·</span>新增后端分流模块 <code>server/agents/model-router.ts</code>（规则初判、裁判档位解析、渠道路由，纯函数）；接入点在 <code>server/agents/runtime.ts</code>；配套离线单测 <code>tests/agents/model-router.test.ts</code>。</div>
-      <div class="row"><span class="lab">·</span>校验：后端类型检查、lint、分流单测与既有智能体测试通过；后端已重启生效。重档已接官方 DeepSeek（deepseek-flash，目录与回包实测通过）；AtlasCloud 备用渠道密钥仍缺，留待后补。</div>
+      <div class="row"><span class="lab">·</span>校验：后端类型检查、lint、分流单测与既有智能体测试通过；后端已重启生效。当前重档实配为聚合网关 <code>claude-sonnet-5-5</code>（以磁盘 <code>model-router.ts</code> 为准）；AtlasCloud 备用渠道密钥仍缺，留待后补。</div>
     </div>
   </section>
 
@@ -439,6 +439,39 @@
   </section>
 
   <section>
+    <h2>三·补十、本地大脑按需自动拉起 + 与显存互斥联动（2026-12-26 · 已实测闭环）</h2>
+    <div class="trace">
+      <h3>你问的两件事：开机自启有没有？能不能没拉起时自动拉起来、还不跟出片抢显卡？</h3>
+      <div class="row"><span class="lab">①</span><b>开机自启本来就有</b>：登录自启项拉起「显存双模式守护」，由守护负责启动本地大模型。上午报「当前模型不可用，请选择其他模型」不是因为没自启，而是下面 4 个暗坑叠在一起。</div>
+      <div class="row"><span class="lab">②</span><b>坑 1 · 启动脚本末尾卡 pause</b>：出片时守护按规则停掉模型让位，但模型启动脚本（<code>启动模型_8080_64K.bat</code>）末尾有一句“按任意键继续”，窗口关不掉，守护以为模型还在启动，每轮干等 4 分钟，形成死循环。已改成 GBK+CRLF 平铺结构、去掉 pause 和 chcp，端口已在跑 0.09 秒直接退出，绝不重复起第二个模型。</div>
+      <div class="row"><span class="lab">③</span><b>坑 2 · 守护一拉起就死等</b>：旧守护启动模型时同步死等，加载期间哪怕出片引擎变忙也叫不醒它。已改为<b>非阻塞拉起</b>：守护主循环照常每 8 秒巡一圈，出片一变忙，正在加载权重的大模型也立刻停掉让位；同时加了单实例锁，多开几次也只剩 1 份守护。</div>
+      <div class="row"><span class="lab">④</span><b>坑 3 · 智能导演走的是 Pi 通道，原代码漏了“自动拉起”</b>：Pi 通道以前遇到模型正在加载（HTTP 503）直接报不可用，且画布台后端进程一直是早上 9:37 的旧进程；<code>守护OpenTV-静默.vbs</code> 里中文路径还坏了乱码，跑它根本没重启成后端。现在 vbs 已按 GBK 重写并加幂等探活（已在跑直接退出、不弹新标签页），后端已重启到新代码。</div>
+      <h3 style="margin-top:12px">现在的合作机制（画布台 + 显存双模式守护）</h3>
+      <div class="flow">
+        <div class="card">
+          <h3>情况 A · 本地大脑醒着</h3>
+          <p>先发前探一次健康状态，<b>约 5 毫秒</b>直通对话，零额外动作。</p>
+        </div>
+        <div class="card">
+          <h3>情况 B · 睡着了且显卡空闲</h3>
+          <p>画布台往共享目录 <code>E:\AI\Qwen36-35B\guard-ipc</code> 放一张“需求单”（<code>llm-demand.json</code>）。守护看到需求单且出图/视频引擎空闲，<b>跳过 20 秒空闲等待立刻拉起</b>（免黑窗）；画布台每 2 秒探一次，界面显示「Starting local model, loading weights...」，最长等 120 秒。万一守护没在跑，画布台自己兜底直拉一次（3 分钟限频防重复）。</p>
+        </div>
+        <div class="card">
+          <h3>情况 C · 出图/出片正在忙</h3>
+          <p>守护探测引擎队列非空或引擎显存 ≥ 2GB 即算忙。画布台同样先查忙闲：<b>忙时绝不写需求单、绝不强拉模型抢显存</b>，本轮直接走云端重档兜底（或报明确原因），出片结束空闲后再自动恢复本地大脑。</p>
+        </div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:14px">
+      <b>实测结果（2026-12-26 中午，全部真机跑通）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>在线直通：模型已在跑时调 keeper，<b>5ms</b> 返回就绪。</div>
+      <div class="row"><span class="lab">·</span>纯冷拉起：手动把本地大脑彻底关掉，只调 keeper → 写需求单 → 守护拉起，<b>14.1 秒</b>返回就绪，模型进程数始终为 <b>1</b>。</div>
+      <div class="row"><span class="lab">·</span>真实对话闭环：再次把模型彻底关掉，通过画布台会话接口发一句「只回复两个字：收到」，界面状态依次走到「OpenTV 智能体思考中 → Starting local model, loading weights...」，<b>35.7 秒</b>收到最终回复「收到。」（含小模型裁判分流 + 模型加载 + 推理），进程数仍为 1，临时测试会话已删。</div>
+      <div class="row"><span class="lab">·</span>校验：新增 <code>server/agents/local-llm-autostart.ts</code>（9 条离线单测）与 <code>runtime.ts</code> / <code>pi-embedded.ts</code> 接入；typecheck、lint（CJK / process.env / raw fetch / 吞错规则全过）、Pi 测试 41 条全部通过。脚本管家 <code>services.json</code> 本地大模型 / 显存守护 / 画布台三条说明已同步。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
@@ -446,6 +479,7 @@
       <dt>识别服务</dt><dd><code>E:\AI\sensevoice-asr\server.py</code>（8083），启动脚本 <code>启动识别服务.bat</code>，已挂开机启动项</dd>
       <dt>出片引擎</dt><dd><code>E:\FreeVideo\启动FreeVideo.bat</code>（8189，GBK 编码，勿再存成 UTF-8 / 勿加 chcp 65001）；Python 环境 <code>FreeVideo-engine\envs\comfyui-78e78106bfd5b6e5</code></dd>
       <dt>守护脚本</dt><dd><code>D:\脚本管家\tools\gpu-dual-mode-guard.ps1</code>，日志同目录 <code>gpu-dual-mode-guard.log</code></dd>
+      <dt>按需拉起协作</dt><dd>共享信号目录 <code>E:\AI\Qwen36-35B\guard-ipc</code>（需求单 <code>llm-demand.json</code>、守护状态 <code>status.json</code>）；后端 keeper 模块 <code>server/agents/local-llm-autostart.ts</code>；本地模型启动脚本 <code>E:\AI\Qwen36-35B\启动模型_8080_64K.bat</code>（备份 <code>.bak-20261226</code>）</dd>
       <dt>OpenTV 启动</dt><dd><code>D:\项目\openTV\启动短剧画布台.bat</code>，已挂开机启动项</dd>
       <dt>服务登记</dt><dd><code>D:\脚本管家\services.json</code>，含画布台、识别服务、出片引擎与显存守护登记</dd>
       <dt>dsh 凭据库</dt><dd><code>E:\DeepSeek Harness\.dsh-home\.credentials.yaml</code>（<code>refs.DEEPSEEK_API_KEY</code> 存 API Key；<code>records</code> 存账号 OAuth grant）；<code>DSH_HOME</code> 指向 <code>.dsh-home</code>。接其他云端在 <code>profiles\web\cordis.patch.yml</code> 的 <code>llm-pi-ai.providers</code> 自定义 provider，<code>apiKeyEnv</code> 指向环境变量/凭据 refs。</dd>

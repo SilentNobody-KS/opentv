@@ -27,6 +27,7 @@ import type { ProviderAdapterCallbacks } from './adapters.ts';
 import { classifyAgentTool, normalizeOpenTvToolName } from '../../shared/agent-utils.ts';
 import { createOpenTvAgentTools } from './pi-tools.ts';
 import { ROUTES } from './model-router.ts';
+import { ensureLocalLlmReady, isLocalLlmRoute } from './local-llm-autostart.ts';
 
 /**
  * True for the local llama.cpp routes. Their fine-tune loops inside its thinking chain,
@@ -325,18 +326,46 @@ async function executeTurn(turn: PiTurn): Promise<void> {
         }
       }
       // A local model is unloaded while a render owns the GPU and reloaded right after,
-      // so a continuation can land on a closed port. Retry it instead of failing the turn.
+      // so a continuation can land on a closed port. Auto-start it via the guard and
+      // retry it instead of failing the turn; if a render is busy, throw promptly so
+      // the outer loop can fall back to the cloud route without competing for VRAM.
       const localRoute = isLocalTextRoute(source.providerId, baseUrl);
-      const attempts = localRoute ? 40 : 1;
+      const llamaRoute = isLocalLlmRoute(source.providerId, baseUrl);
+      const attempts = localRoute ? 20 : 1;
       let response: Response | undefined;
       let lastError: unknown;
       for (let attempt = 0; attempt < attempts && !response; attempt++) {
+        if (llamaRoute) {
+          const ready = await ensureLocalLlmReady({
+            baseUrl,
+            signal,
+            timeoutMs: 120_000,
+            onWaiting: async () => {
+              await turn.callbacks.onStatus('connecting', 'Starting local model, loading weights...');
+            },
+          });
+          if (!ready.ok) {
+            throw new AgentTurnError('model_unavailable', 'Local model unavailable: ' + ready.reason);
+          }
+        }
         try {
           response = await fetch(input, { ...init, body, headers, redirect: 'error' });
         } catch (error) {
           lastError = error;
           if (!localRoute || signal.aborted) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 3_000));
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          continue;
+        }
+        if (response.status === 503 && llamaRoute) {
+          // llama.cpp binds the port before weights finish loading and answers 503.
+          try {
+            await response.body?.cancel();
+          } catch {
+            // fail-open: discarding an unread 503 body is best effort
+          }
+          response = undefined;
+          lastError = new AgentTurnError('model_unavailable', 'Local model returned HTTP 503 while loading.');
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
         }
       }
       if (!response) {

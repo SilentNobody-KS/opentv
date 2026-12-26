@@ -95,6 +95,7 @@ import { getSkillStore, SkillStore } from '../skills/store.ts';
 import type { ChatMessage, ChatToolDefinition } from '../providers/atlascloud.ts';
 import { WorkspaceUnavailableError } from '../providers/opendesign.ts';
 import { AgentTurnError } from './turn-error.ts';
+import { ensureLocalLlmReady, DEFAULT_LOCAL_LLM_BASE_URL } from './local-llm-autostart.ts';
 import { NO_FINAL_ANSWER, TurnSummary } from './turn-summary.ts';
 import { LinkError, storedLinkBilling } from '../providers/link.ts';
 import {
@@ -3731,7 +3732,19 @@ ${choiceHint}
 
       let request = agentModelRequest(modelId);
       await guard.checkLogin?.();
-      const issueRequest = () => this.providers.generateText({
+      const issueRequest = async () => {
+        if (request.providerId === ROUTES.light.providerId) {
+          const ready = await ensureLocalLlmReady({
+            baseUrl: DEFAULT_LOCAL_LLM_BASE_URL,
+            signal: abortSignal,
+            timeoutMs: 120_000,
+            onWaiting: async () => {
+              await callbacks.onStatus('connecting', 'Starting local model, loading weights...');
+            },
+          });
+          if (!ready.ok) throw new AgentTurnError('model_unavailable', 'Local model unavailable: ' + ready.reason);
+        }
+        return this.providers.generateText({
         beforeDispatch: guard.checkLogin,
         conversationKey: conversationKey(session),
         ...request,
@@ -3769,14 +3782,15 @@ ${choiceHint}
           await callbacks.onMessageDelta(stepMsgId, delta, 'partial_answer');
         },
         signal: abortSignal,
-      });
+        });
+      };
       let response;
       try {
         response = await issueRequest();
       } catch (firstErr) {
         // Local light model failed (unreachable/credits/error): fall back to the
         // cloud heavy route once for this turn instead of aborting the task.
-        if (!lightFellBack && routedRoute?.providerId === ROUTES.light.providerId) {
+        if (!lightFellBack && (routedRoute?.providerId === ROUTES.light.providerId || request.providerId === ROUTES.light.providerId)) {
           lightFellBack = true;
           routedRoute = resolveRoute('heavy');
           modelId = routedRoute.agentModelId;
@@ -5363,12 +5377,12 @@ ${choiceHint}
           }
         }
         abortController.signal.throwIfAborted();
-        try {
-          await runPiTurn({
-          authorizeText: routedAgentModel ? async () => undefined : context.authorizeText,
-          session: turn, cwd: projectDir, systemPrompt, callbacks, requested, extraTools,
+        const piAssistantMsg = { id: messageId, role: 'assistant' as const, content: '', createdAt: new Date().toISOString() };
+        const runPiWith = (modelToUse: string, toCloud: boolean) => runPiTurn({
+          authorizeText: toCloud || routedAgentModel ? async () => undefined : context.authorizeText,
+          session: turn, cwd: projectDir, systemPrompt, callbacks, requested: modelToUse, extraTools,
           prompt: context.turn, prior: context.prior,
-          assistantMsg: { id: messageId, role: 'assistant', content: '', createdAt: new Date().toISOString() },
+          assistantMsg: piAssistantMsg,
           deps: {
             conversationKey: conversationKey(turn), turn: context.guard,
             projectStore: this.projectStore, providers: this.providers, templateStore: this.templateStore, skillStore: this.skillStore,
@@ -5405,7 +5419,25 @@ ${choiceHint}
             rememberDeletion: (before, nodeId) => this.rememberDeletion(session, before, nodeId),
             isLocalFreeRun: localFreeRunCheck(this.providers, this.projectStore, projectId, canvas.id),
           },
-          });
+        });
+        try {
+          try {
+            await runPiWith(requested, false);
+          } catch (error) {
+            // Local turn failed to produce a reply (model down / timeout / render busy):
+            // retry once on the heavy cloud route for this turn only, keeping session binding.
+            const canCloudFallback = !routedAgentModel
+              && isLocalDefaultModel(requested)
+              && !signal.aborted
+              && !piAssistantMsg.content.trim()
+              && error instanceof AgentTurnError
+              && error.code === 'model_unavailable';
+            if (!canCloudFallback) throw error;
+            const heavy = resolveRoute('heavy');
+            await callbacks.onStatus('connecting', `Local model unavailable; retrying via ${heavy.providerId}/${heavy.model}`, heavy.model);
+            piAssistantMsg.content = '';
+            await runPiWith(heavy.agentModelId, true);
+          }
         } finally {
           // The tier split is per turn: a routed turn must not leave the session on the cloud model.
           if (routedAgentModel) {
