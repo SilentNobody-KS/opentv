@@ -853,6 +853,45 @@
   </section>
 
   <section>
+    <h2>三·补十八、项目分析内嵌页「127.0.0.1 拒绝了我们的连接请求」根治（2026-12-27 11:15 · 已改完实测三次重启）</h2>
+    <div class="row"><span class="lab">症状</span>画布台左侧点「项目分析」，右侧大白卡片里是 Chromium 自己的「127.0.0.1 拒绝了我们的连接请求」。不是每次都有：好一阵，重启或刷新之后又出现。</div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>一、四个真因（不是一个，所以以前修了又犯）</h3>
+      <div class="row"><span class="lab">① 路径</span>服务端只注册了 <code>/project-analysis</code>，而 iframe 请求的是带尾斜杠的 <code>/project-analysis/</code>，于是落进前端兜底，返回的是画布台外壳而不是报告页——服务在跑也看不到报告。</div>
+      <div class="row"><span class="lab">② 探活</span>前端探活走 <code>apiFetch</code> 会被补成 <code>/api/project-analysis</code>，永远 404，页面永远判「服务不在」。必须走根路径专用的 <code>probeAnalysisReport</code>。</div>
+      <div class="row"><span class="lab">③ iframe</span>iframe 一挂上就不管了。后台一重启，浏览器把 iframe 换成自己的断连页，那段页面是浏览器生成的，任何前端脚本都读不到也清不掉，只能靠「不挂 + 重挂」。</div>
+      <div class="row"><span class="lab">④ 整页</span>整个界面都由同一个后台进程发出来。后台没起好时按 F5，连外壳都拿不到，落到浏览器断连页——这才是「重启后怎么刷都看不到」的主因。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>二、对应四处改法</h3>
+      <div class="row"><span class="lab">服务端</span><code>/project-analysis</code>、<code>/project-analysis/</code>、<code>/project-analysis/index.html</code> 三条都返回同一份报告（<code>projectAnalysisReport</code>）。</div>
+      <div class="row"><span class="lab">页面</span><code>AnalysisPage</code> 改成状态机：探活 → 就绪才挂 iframe；服务不在时显示中文说明 + 「立即重试」+「打开报告文件」，并每 3 秒自己重探，服务一回来自动挂回、并重载一次拿最新构建。</div>
+      <div class="row"><span class="lab">壳缓存</span>新增 <code>web/public/sw.js</code> 服务工人：导航一律先走网络，网络不通时用缓存的 <code>index.html</code> 兜底（安装时就连同它引用的 <code>/assets/*</code> 一起预热）。所以后台挂着重开页面，看到的是画布台 + 中文说明，不再是浏览器的断连页。</div>
+      <div class="row"><span class="lab">看门狗</span>新增 <code>scripts/watch-opentv.ps1</code>：全局互斥锁保证只有一份，每 10 秒探一次健康，掉了就按原启动链把服务拉回来（实测 3 秒）。开机启动项「OpenTV画布台守护」已挂上。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>三、实测证据（真把后台 kill 掉再操作）</h3>
+      <div class="row"><span class="lab">停服刷新</span>把后台进程杀干净，再按 F5：界面还在，中间是画布台自己的说明，不再是浏览器报错页。
+        <div style="margin-top:8px"><a href="file:///D:/项目/openTV/assets/shots/项目分析-停服兜底.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/项目分析-停服兜底.png" style="width:320px;border-radius:8px" alt="后台被杀后按 F5，页面显示画布台自己的「后台没响应」说明"></a></div>
+      </div>
+      <div class="row"><span class="lab">服务回来</span>后台拉起后不点任何按钮，页面自己在 3 秒内重载并把报告挂回来。
+        <div style="margin-top:8px"><a href="file:///D:/项目/openTV/assets/shots/项目分析-服务回来.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/项目分析-服务回来.png" style="width:320px;border-radius:8px" alt="服务恢复后报告自动回到项目分析页里"></a></div>
+      </div>
+      <div class="row"><span class="lab">看门狗</span>连开两次只留一份（<code>Global\OpenTVCanvasWatchdog</code> 互斥）；日志 <code>opentv-watch.log</code> 记录「server down - starting … / server healthy again」，间隔 3 秒。</div>
+      <div class="row"><span class="lab">校验</span><code>npm run typecheck</code>（server + web）、<code>oxlint</code>（0 error）、<code>npm run build</code> 全通过；三条报告路由实测均 <code>200 / 95176 字节 / text/html</code>。已提交 <code>c048c57</code>。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>还剩下的边界（说清楚，不糊）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>壳缓存是「网络优先、失败才用缓存」，所以后台正常时永远拿最新构建，不会卡在旧版本。</div>
+      <div class="row"><span class="lab">·</span>若浏览器清过站点数据或第一次打开，壳缓存还没建立，那种情况下后台又正好挂着，仍会看到一次浏览器断连页——按 F5 一次就好。看门狗把这段窗口压到 3 秒内。</div>
+    </div>
+  </section>
+
+  <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
       <dt>渠道配置</dt><dd><code>C:\Users\Administrator\.opentv\config.json</code>（local-locmodel 大模型渠道 / local-minimax-h3 出片渠道）</dd>
