@@ -89,6 +89,18 @@ export function buildScriptFromSeedAndFlow(scriptSeed: Dict, flowFrag: Dict, opt
       fi++;
     }
 
+    // Interleave back-to-back spoken lines with later action beats so dialogue spreads across segments.
+    for (let i = 1; i < flow.length - 1; i++) {
+      if (flow[i - 1].line && flow[i].line) {
+        const nextAct = flow.findIndex((b, j) => j > i && typeof b.action === 'string');
+        if (nextAct > i) {
+          const [act] = flow.splice(nextAct, 1);
+          flow.splice(i, 0, act);
+          i++;
+        }
+      }
+    }
+
     const estOf = () => flow.reduce((acc, b) => acc + beatSec(b), 0);
     const lower = target * 0.85 + 0.2;
     const upper = target * 1.15 - 0.2;
@@ -98,10 +110,16 @@ export function buildScriptFromSeedAndFlow(scriptSeed: Dict, flowFrag: Dict, opt
     while (estOf() > upper) {
       const idx = flow.findIndex((b, i) => i > 0 && typeof b.action === 'string');
       if (idx < 0) {
-        // Trim longest line at a comma boundary to fit target window.
+        // Shorten a dialogue line at a punctuation boundary instead of deleting the whole line.
         const li = flow.findIndex((b, i) => i > 0 && typeof b.line === 'string' && dialogueLen(String(b.line)) > 10);
         if (li < 0) break;
-        flow.splice(li, 1);
+        const rawLine = String(flow[li].line);
+        const head = rawLine.split(/[，,。！？!?.]/).find((part) => dialogueLen(part) >= 4);
+        if (head && dialogueLen(head) < dialogueLen(rawLine)) {
+          flow[li] = { ...flow[li], line: head };
+        } else {
+          flow.splice(li, 1);
+        }
       } else {
         flow.splice(idx, 1);
       }
