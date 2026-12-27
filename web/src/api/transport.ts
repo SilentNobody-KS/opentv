@@ -104,6 +104,20 @@ export function fetchHomePlacements(language: Locale, signal: AbortSignal) {
 let pendingProxy: Promise<void> | undefined;
 let waitForProxy = !mountedBuild && typeof document !== 'undefined' && document.documentElement?.dataset?.proxyPending !== undefined;
 
+/**
+ * The project analysis report is a single HTML file served at the server root, outside both
+ * API prefixes, and it is embedded in an iframe. Ask for it directly so the page can tell
+ * "service is away" from "report is missing" before mounting the frame.
+ */
+export function probeAnalysisReport(signal: AbortSignal) {
+  return standaloneFetch('/project-analysis/', {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+    headers: { accept: 'text/html' },
+  });
+}
+
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const host = mounted;
   const url = apiUrl(path);

@@ -13,9 +13,11 @@ import { initializeStore, useAppStore } from './store/useAppStore';
 import { localPreferences } from './store/preferences';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import { installGlobalClientDiagnostics } from './diagnostics/clientDiagnostics';
+import { registerShellCache } from './pwa/shellCache';
 
 installVitePreloadErrorHandler();
 installGlobalClientDiagnostics();
+registerShellCache();
 initializeStore(localPreferences());
 window.addEventListener('opentv:service-offline', () => {
   useServiceOffline.setState(true);

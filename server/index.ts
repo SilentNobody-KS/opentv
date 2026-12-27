@@ -3672,8 +3672,9 @@ export async function createServer(
 
   // Project analysis report embedded in the UI via iframe. Serve the single-file
   // report from the repo root ahead of the SPA fallback so it does not resolve
-  // back to the frontend entry.
-  app.get('/project-analysis', async (c) => {
+  // back to the frontend entry. Both spellings are registered: the iframe used to
+  // request `/project-analysis/`, which fell through to the SPA shell.
+  const projectAnalysisReport = async (c: Context) => {
     const reportPath = path.join(REPO_ROOT, 'OpenTV-项目分析.html');
     if (!existsSync(reportPath)) return c.text('Analysis report not found', 404, { 'Cache-Control': 'no-store' });
     const report = await readFile(reportPath, 'utf8');
@@ -3685,7 +3686,10 @@ export async function createServer(
         'Cache-Control': 'no-store',
       },
     });
-  });
+  };
+  app.get('/project-analysis', projectAnalysisReport);
+  app.get('/project-analysis/', projectAnalysisReport);
+  app.get('/project-analysis/index.html', projectAnalysisReport);
 
   // ==================== STATIC WEB UI & SPA FALLBACK ====================
 
