@@ -1018,6 +1018,99 @@
   </section>
 
 
+
+  <section id="shuohao-native-pipeline-test">
+    <h2>三·补二十一、方案二落地：《雨夜密钥》由 OpenTV 原生工具 opentv_shuohao_pipeline 一键自己跑完上游并出成片（2026-12-27 · 两套方案并存实测）</h2>
+    <div class="row">按你的拍板，两套方案都保留：<b>方案一（外部代跑）</b>由我在外部精修跑烁皓五层再交给画布台出片（见上方「三·补二十」）；<b>方案二（画布台原生）</b>把烁皓五层管线封装成画布台后端原生 MCP 工具 <code>opentv_shuohao_pipeline</code>——本地小模型只产紧凑 JSON 创意片段，完整五层大 JSON 由服务端 TypeScript 确定性构建器组装，服务端依次调用五个官方 <code>seed / validate / render / export</code> 脚本，<b>质量门重试仍失败就停下报错、绝不建画布也绝不开拍</b>；过门后再自动配设定图、建独立参考图画布并自动开拍。本轮用<b>同一份原著</b>《雨夜密钥》让 OpenTV 自己在对话里调工具真出了一条成片，下面是与方案一的逐项同口径对比。</div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>一、「它自己动嘴」实测成绩单与中途抓到并修掉的 3 个真问题</h3>
+      <div class="row"><span class="lab">单次调用</span>全新会话下发「把原著拍成片」指令，OpenTV 智能体全程<b>只调用了 1 次 <code>opentv_shuohao_pipeline</code></b>（状态 <code>completed</code>），<b>0 次手写画布 JSON、0 次 <code>create_canvas</code> 空画布、0 次弹窗授权</b>；项目画布数 <b>9 → 10</b>（只新增目标画布 <code>canvas-10-e552</code>，11 个节点 = 8 张参考图 + 2 个视频段 + 1 个拼接编辑器，10 条连线）。</div>
+      <div class="row"><span class="lab">上游耗时</span>第二次真机有效运行（会话 <code>sess-31ea8877</code>）管线总耗时<b>仅约 31.7 秒</b>（15:15:50 → 15:16:21）：前 3 层走同源缓存复用但<b>每一层都重新跑了一遍官方 validate</b> 确认仍过门（每层约 0.1s），4 张设定图全部复用就绪；剧本层 LLM+官方过门约 16.3s，分镜切镜+LLM+18 门过门约 14.8s，官方报告与 H3 投产包导出约 0.3s。随后立即返回并自动开拍，它主动汇报：「已开工：在画布 canvas-10-e552 上按 2 个镜头依次生成并自动拼接成片……回来问一句‘成片好了吗’，我就把每段进度和成片路径报给你。」</div>
+      <table class="row">
+        <tr><th style="width:20%">中途暴露的真问题</th><th style="width:42%">根因</th><th style="width:38%">落地修复（均已提交推送到仓库 main）</th></tr>
+        <tr><td>① 首轮真机 5 次重跑上游全失败，小模型反复翻项目文件</td><td>小模型起名「暴雨天台 / 黑色密钥匣」与图目录 <code>雨夜天台-sheet.png / 密钥匣-sheet.png</code> 精确匹配失败；出图未传模型导致默认走云端 AtlasCloud（无 Key 报错）；失败详情没落盘；工具守卫只拦写工具、放行读工具，拦不住小模型打转</td><td>出图改为读用户默认出图模型 <code>local/minimax-h3-image</code> 并带回退；设定图支持 <b>LCS（最长公共子串 ≥2 字）模糊复用</b>项目素材与图目录已有 sheet；同源原著支持层级缓存但<b>复用前重跑官方 validate</b>；全程写 <code>pipeline-log.jsonl</code>；<code>turn-guard</code> 加失败计数：第 1 次失败给换参指引、累计 ≥2 次硬熔断工具逼模型用中文汇报（提交 <code>d104671</code>）。</td></tr>
+        <tr><td>② 段 1 首跑在 ComfyUI 实际 21 分 18 秒成功，画布台却在约 20 分钟判超时并重跑</td><td><code>server/providers/local-video.ts</code> 本地 ComfyUI 任务轮询循环把 <code>deadline</code> 写死为 <b>15 分钟</b>；14 秒一段的 V3 实拍时长约 20–21 分钟必然超线；且首次失败只给 <code>retries: 1</code>，重试必然再次超线</td><td>把本地 ComfyUI 轮询上限放宽到 <b>45 分钟</b>（提交 <code>b7f38f2</code> / <code>5219fb8</code>，保持 <code>local-video.ts</code> 2146 行冻结行数预算不增长，size/lint/tsc 全过）。重启画布台加载后在原画布 <code>canvas-10-e552</code> 直接重开 <code>film-271371ea</code>，段 1（20.94 分钟）和段 2（20.81 分钟）<b>双双一次成功</b>——两段都超过旧 15 分钟线，这条修复是本轮成片能落地的关键。</td></tr>
+        <tr><td>③ 台词扎堆与英文半词截断</td><td>初版规划器把连续 4 句台词排在前半段，导致段 1 的第 2、3 切各塞进 2 句台词；音色/外观字段长度硬截断出现 <code>con,</code> 等半词</td><td>已在 <code>script-board.ts</code> 落地：连续台词之间插入动作拍错峰、超长台词按标点截短而不整句删除（<code>fb13c90</code>）；英文文本按单词边界截断 <code>clipEnglishWords</code>（<code>b9ce157</code>）。<b>已随最终重启加载进当前画布台</b>，对以后新跑的原生管线生效；本次画布 <code>canvas-10-e552</code> 是加这两点之前建的，所以本次提示词里仍保留了原有排版（但实测 4 句依然全说清了）。</td></tr>
+      </table>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>二、五层官方质量门独立复核（渲染完成后对磁盘最终产物再跑一遍官方 validate，5/5 全绿）</h3>
+      <table class="row">
+        <tr><th>层级</th><th>本层产物</th><th>官方报告</th><th>本次独立重跑结果</th></tr>
+        <tr><td>① 大纲 outline</td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/outline.json">outline.json</a></td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/outline-report.html">outline-report.html</a></td><td><b>✓ 14/14 门通过</b>（stage=full）</td></tr>
+        <tr><td>② 角色 cast（沈知微 C01、赤鸢 C02）</td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/cast.json">cast.json</a></td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/cast-report.html">cast-report.html</a></td><td><b>✓ 2/2 角色通过</b>（lang=zh，引文逐字出自原著）</td></tr>
+        <tr><td>③ 美术 art（场景「暴雨天台」S01、道具「金属密钥匣」P01）</td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/art.json">art.json</a></td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/art-report.html">art-report.html</a></td><td><b>✓ 1 场景 + 1 道具通过</b></td></tr>
+        <tr><td>④ 剧本 script（1 场 13 拍 = 9 动作 + 4 句台词）</td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/script.json">script.json</a></td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/script-report.html">script-report.html</a></td><td><b>✓ 10/10 门通过（预估 30.3s / 目标 30s）</b></td></tr>
+        <tr><td>⑤ 分镜 storyboard（2 段 × 14s = 28s，6 切）</td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/storyboard.json">storyboard.json</a> · <a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/h3-pack/manifest.json">H3 投产包 manifest</a></td><td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/storyboard-report.html">storyboard-report.html</a></td><td><b>✓ 18/18 门通过（共 28s / 目标 30s / 1 个生成批次）</b></td></tr>
+      </table>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>三、设定图准备：0 次现场重新生图，4 张全部按来源复用（LCS 模糊匹配生效）</h3>
+      <div class="row">美术层起的名字是「暴雨天台」「金属密钥匣」，和方案一目录里的文件名「雨夜天台-sheet.png」「密钥匣-sheet.png」不完全一致；模糊匹配靠共享子串「天台」「密钥匣」成功命中并复制成规范命名的 sheet 落盘（日志见 <a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/pipeline-log.jsonl">pipeline-log.jsonl</a>）。沈知微、赤鸢则直接复用你指定的 ref1/ref2。</div>
+      <table class="row">
+        <tr>
+          <td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/暴雨天台-sheet.png" title="点击查看原图"><img src="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/暴雨天台-sheet.png" style="width:280px;max-width:100%;border-radius:6px" alt="场景 S01「暴雨天台」（复用雨夜天台设定图）"></a><br><span style="font-size:12px"><b>场景 S01「暴雨天台」（复用雨夜天台设定图）</b><br>来源：LCS 命中「天台」<br><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/暴雨天台-sheet.png">打开本地磁盘原图</a></span></td>
+          <td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/金属密钥匣-sheet.png" title="点击查看原图"><img src="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/金属密钥匣-sheet.png" style="width:280px;max-width:100%;border-radius:6px" alt="道具 P01「金属密钥匣」（复用密钥匣设定图）"></a><br><span style="font-size:12px"><b>道具 P01「金属密钥匣」（复用密钥匣设定图）</b><br>来源：LCS 命中「密钥匣」<br><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/金属密钥匣-sheet.png">打开本地磁盘原图</a></span></td>
+        </tr>
+        <tr>
+          <td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/沈知微-sheet.png" title="点击查看原图"><img src="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/沈知微-sheet.png" style="width:280px;max-width:100%;border-radius:6px" alt="角色 C01「沈知微」（ref1）"></a><br><span style="font-size:12px"><b>角色 C01「沈知微」（ref1）</b><br>来源：参数 assets 显式指定 ref1<br><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/沈知微-sheet.png">打开本地磁盘原图</a></span></td>
+          <td><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/赤鸢-sheet.png" title="点击查看原图"><img src="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/赤鸢-sheet.png" style="width:280px;max-width:100%;border-radius:6px" alt="角色 C02「赤鸢」（ref2）"></a><br><span style="font-size:12px"><b>角色 C02「赤鸢」（ref2）</b><br>来源：参数 assets 显式指定 ref2<br><a href="file:///D:/AI/shuohao-skills-demo/雨夜密钥-OpenTV原生实测/images/赤鸢-sheet.png">打开本地磁盘原图</a></span></td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>四、同剧本《雨夜密钥》方案一 vs 方案二逐项质量对比（同原著、同 V3 出片渠道）</h3>
+      <table class="row">
+        <tr><th style="width:16%">对比维度</th><th style="width:42%">方案一：外部代跑上游 → OpenTV 出片</th><th style="width:42%">方案二：OpenTV 原生工具一键全流程</th></tr>
+        <tr><td>上游谁来跑</td><td>我（助手）在外部逐层调 LLM 写 JSON、跑官方 validate/export，再把 <code>storyboardPath</code> 交给 OpenTV</td><td>OpenTV 服务端原生工具自己串跑五层官方脚本；小模型只产紧凑创意 JSON，大结构由确定性构建器拼装</td></tr>
+        <tr><td>OpenTV 调用与画布纪律</td><td>智能体只调 <b>1 次 <code>opentv_film_build</code></b>；画布 8 → 9（新建 <code>canvas-9-eaf8</code>，15 节点 14 连线，0 空画布）</td><td>智能体只调 <b>1 次 <code>opentv_shuohao_pipeline</code></b>；画布 9 → 10（新建 <code>canvas-10-e552</code>，11 节点 10 连线，0 空画布）</td></tr>
+        <tr><td>上游准备耗时</td><td>外部逐层撰写与改门约数十分钟（含人工思考、设定图出图）</td><td><b>31.7 秒</b>（含 3 层缓存重验、4 图复用；首次全新冷跑约数分钟）</td></tr>
+        <tr><td>五层官方门</td><td>14 / 2 / 1+1 / 10 / 18 门全过（手改过门：雨戏标签、reusePlan 等靠外部推理补）</td><td>同样 14 / 2 / 1+1 / 10 / 18 门全过（重验+独立复核双通过；不过门工具层就拦停，不会带病开拍）</td></tr>
+        <tr><td>原著台词忠实度<br>（原著共 3 处引号、4 句原话）</td><td>外部 LLM 做了<b>戏剧化扩写</b>：第 1 句加成「密码我已经改过了，谁也别想拿回去。」；末尾额外加了一句原著没有的「我的出厂编号……早就注销了。」。好听但<b>不忠于原文</b>。</td><td><b>忠于原著原文</b>（仅第 1 句多一个逗号）：① C01 密码，我已经改过了。② C02 你改的是锁，不是命。③ C01 里面装的不是坐标。④ C01 是你的名字。</td></tr>
+        <tr><td>剧本节拍与切镜</td><td>预估 27.4s；<b>3 段 × 11s = 33s</b>，每段 3 切（切长 3/4/4、3/4/4、4/4/3s）；4 句台词<b>分散</b>在 3 段里（2 句 / 1 句 / 1 句）</td><td>预估 30.3s（9 动作 + 4 台词）；<b>2 段 × 14s = 28s</b>，每段 3 切（5/5/4、4/5/5s）；本次旧排版把 4 句全挤在段 1（第 2 切 2 句、第 3 切 2 句），段 2 为纯动作高潮（已修后续新版排版）</td></tr>
+        <tr><td>Picture 参考图顺序</td><td>段 1/2 为正序 4 张；段 3 <b>反序 3 张</b>（赤鸢在 Picture 2、沈知微在 Picture 3、去掉密钥匣）——镜头重点突出但提示词一致性需额外核对</td><td>两段 Picture 顺序<b>完全一致</b>（Picture1=S01 场景、2=沈知微、3=赤鸢、4=密钥匣），画质/挂图关系最稳</td></tr>
+        <tr><td>单段渲染耗时与超时</td><td>3 段各 <b>14.72 / 14.67 / 14.62 分钟</b>（原生各 11.542s），均第 1 次成功；总耗时 44 分 04 秒</td><td>2 段各 <b>20.94 / 20.81 分钟</b>（原生各 14.375s），修复 45 分钟超时后均第 1 次成功；有效成片段总耗时 <b>41.8 分钟</b>（含拼接）</td></tr>
+        <tr><td>成片规格</td><td><code>D:/AI/shuohao-skills-demo/雨夜密钥-原创实测</code> 对应成片：<b>1280×720、h264+aac、24fps、34.649s、11.72 MB</b> · <a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798350836590-d488e55e-d99f-40ad-bf4e-3a8d2c76d6a5.mp4">打开方案一成片</a></td><td><b>1280×720、h264+aac、24fps、28.773s、9.04 MB</b>（运行 <code>film-271371ea</code>）· <a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798359998854-fb4e82ca-d0f4-450d-9102-fdc2e262380b.mp4">点击直接打开方案二成片 MP4</a></td></tr>
+        <tr><td>本地语音识别（ASR）整片结果</td><td>识别出 6 段：「密码我已经改过了。谁也别想拿回去。你改的是锁，不是命。里面装的不是坐标。是你的名字。<b>我的出场编号。早就住所了。</b>」（扩写第 4 句被 ASR 听成「出场/住所」，机甲混响下尾句清晰度一般）</td><td>识别结果：<b>「密码我已经改过了。你改的是锁，不是命。里面装的不是坐标。是你的名字。」</b> —— <b>4 句全部识别出来、除第 1 句省略逗号外一字不差</b>，且分窗核对每句都落在对应切镜时段内</td></tr>
+        <tr><td>画面表现直观结论</td><td>三段剧情递进清晰，段 3 赤鸢面罩特写 + 两人并肩背影很有电影海报感</td><td>赤鸢 V 形红光面罩、黑裙造型和密钥匣一致性很好；段 2「机械指悬停密钥匣+指示灯亮起+无人机封路」与「雨夜积水大远景倒影」两镜几乎逐句还原分镜描述；小瑕疵是首帧背景霓虹招牌汉字有视频模型常见的乱码笔画</td></tr>
+      </table>
+      <div class="row" style="padding-top:8px"><span class="lab">对比结论</span><b>如果你要「忠于原著、少操心、一句话从小说直出短片」：选方案二</b>——31 秒出齐过门产物、台词零魔改、语音识别 100% 还原，而且它完全跑在 OpenTV 里，不用我守在外部代劳。<b>如果你要「精修台词戏剧冲突、定制某段镜头角色主次（如反序突出机甲特写）」：选方案一</b>——由我在外部替你把剧本打磨到满意再喂给画布台出片。日常量产建议默认用方案二，重点片再切方案一精修。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>五、方案二成片 28.773 秒实拍抽帧图墙（8 帧 · 点击小图或「原图」直接打开磁盘 PNG）</h3>
+      <table class="row">
+        <tr><td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-01-开场抱匣对峙.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-01-开场抱匣对峙.png" style="width:100%;max-width:460px;border-radius:6px" alt="开场抱匣对峙"></a><br><span style="font-size:12px"><b>1.60s · 开场抱匣对峙</b>：第1切（0-5s）：雨夜天台机甲落地、女子抱匣 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-01-开场抱匣对峙.png">原图</a></span></td>
+<td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-02-第一句台词·改锁.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-02-第一句台词·改锁.png" style="width:100%;max-width:460px;border-radius:6px" alt="第一句台词·改锁"></a><br><span style="font-size:12px"><b>6.00s · 第一句台词·改锁</b>：第2切前段：沈知微说「密码，我已经改过了。」 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-02-第一句台词·改锁.png">原图</a></span></td></tr>
+        <tr><td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-03-第二句台词·不是命.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-03-第二句台词·不是命.png" style="width:100%;max-width:460px;border-radius:6px" alt="第二句台词·不是命"></a><br><span style="font-size:12px"><b>8.60s · 第二句台词·不是命</b>：第2切后段：赤鸢说「你改的是锁，不是命。」 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-03-第二句台词·不是命.png">原图</a></span></td>
+<td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-04-第三四句台词·你的名字.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-04-第三四句台词·你的名字.png" style="width:100%;max-width:460px;border-radius:6px" alt="第三四句台词·你的名字"></a><br><span style="font-size:12px"><b>11.50s · 第三四句台词·你的名字</b>：第3切（10-14s）：沈知微面部特写连说两句 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-04-第三四句台词·你的名字.png">原图</a></span></td></tr>
+        <tr><td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-05-段2开·机械指悬匣.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-05-段2开·机械指悬匣.png" style="width:100%;max-width:460px;border-radius:6px" alt="段2开·机械指悬匣"></a><br><span style="font-size:12px"><b>16.38s · 段2开·机械指悬匣</b>：第4切（段2第1切）：机械指悬停密钥匣红光闪烁 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-05-段2开·机械指悬匣.png">原图</a></span></td>
+<td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-06-段2中·护匣与机甲反应.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-06-段2中·护匣与机甲反应.png" style="width:100%;max-width:460px;border-radius:6px" alt="段2中·护匣与机甲反应"></a><br><span style="font-size:12px"><b>20.18s · 段2中·护匣与机甲反应</b>：第5切（段2第2切）：密钥匣急红光、机甲镜片收缩 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-06-段2中·护匣与机甲反应.png">原图</a></span></td></tr>
+        <tr><td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-07-段2尾·大远景雨夜霓虹.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-07-段2尾·大远景雨夜霓虹.png" style="width:100%;max-width:460px;border-radius:6px" alt="段2尾·大远景雨夜霓虹"></a><br><span style="font-size:12px"><b>24.88s · 段2尾·大远景雨夜霓虹</b>：第6切（段2第3切）：大远景两人剪影拉长 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-07-段2尾·大远景雨夜霓虹.png">原图</a></span></td>
+<td style="width:50%;vertical-align:top"><a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-08-结尾定格.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-08-结尾定格.png" style="width:100%;max-width:460px;border-radius:6px" alt="结尾定格"></a><br><span style="font-size:12px"><b>27.57s · 结尾定格</b>：成片最后1秒画面 <a href="file:///D:/项目/openTV/assets/shots/雨夜密钥原生-08-结尾定格.png">原图</a></span></td></tr>
+      </table>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>六、分窗语音音量核对 + 事后追问「成片好了吗」实测</h3>
+      <table class="row">
+        <tr><th>分窗</th><th>时间范围</th><th>SenseVoice 本地转写（纯 CPU，不抢显存）</th><th>平均音量</th></tr>
+        <tr><td>W1 密码我已经改过了</td><td>4.9–7.5s</td><td>密码我已经改过了。</td><td>-25.6 dB</td></tr>
+<tr><td>W2 你改的是锁不是命</td><td>7.5–10.0s</td><td>你改的是锁，不是命。</td><td>-27.9 dB</td></tr>
+<tr><td>W3 里面装的不是坐标</td><td>10.0–12.0s</td><td>里面装的不是坐标。</td><td>-25 dB</td></tr>
+<tr><td>W4 是你的名字</td><td>12.0–14.4s</td><td>是你的名字。</td><td>-26.6 dB</td></tr>
+<tr><td>W5 段2动作高潮窗</td><td>15.4–19.4s</td><td>（无清晰台词，纯环境/动作音效）</td><td>—</td></tr>
+      </table>
+      <div class="row" style="padding-top:10px"><span class="lab">目标画布追问</span>在打开画布 <code>canvas-10-e552</code> 的会话（<code>sess-2267b60f</code>）里只问一句「画布上刚开拍的这条成片好了吗？帮我查一下进度和成片路径。」：智能体<b>只调了 1 次只读工具 <code>opentv_film_status</code></b>（状态 completed），<b>0 次重新开拍</b>——画布数保持 <b>10 → 10</b> 不变，原运行 <code>film-271371ea</code> 的 <code>finishedAt</code> 原样未动。它准确汇报了 2/2 镜头第 1 次通过、无重试，并给出了真实成片路径：<code>assets/videos/final-1798359998854-fb4e82ca-d0f4-450d-9102-fdc2e262380b.mp4</code>。（小瑕疵：模型把字段 <code>durationMs</code> 的毫秒值在表格里误标成「~21s」，但上方总耗时正确写成了约 42 分钟。）</div>
+      <div class="row" style="padding-top:6px"><span class="lab">跨画布限制实录</span>顺手也测了「留在发起页画布 <code>canvas-7-3d47</code> 的旧会话里直接问新画布进度」：因为画布台有<b>会话绑定画布作用域守卫</b>，跨画布的 <code>opentv_get_canvas</code> 等工具会被拒绝（<code>Tool target differs from the project or canvas bound to this turn</code>），小模型转而读磁盘 JSON 并说出了「状态已完成」这类<b>未经状态工具验证的猜测</b>。所以记住一条使用习惯：<b>问哪张画布上的片子进度，就切到哪张画布对话栏里问</b>（点回执卡或画布列表切过去再问即可），它只会老实调 <code>opentv_film_status</code> 拿真数据。</div>
+    </div>
+  </section>
+
+
   <section>
     <h2>四、关键配置位置</h2>
     <dl class="kv">
@@ -1317,6 +1410,7 @@
       <li><b>2026-12-27 11:05 已加总入口</b>：单页总览顶部新增「〇、服务入口台」12 个按钮（画布台 / 内容生产总台 / FreeVideo / ComfyUI / dsh / Free Claude Code / 管家 / 参考图库 / 换脸 / 镜头分析 / 漫剧 / 股票助手），点一下由管家先探活：在跑就刷新原标签，没跑就拉起再开；页面每 10 秒自己标绿。另加开机项「OpenTV总览」，重启后总览自己回来（复用标签不叠开）。
       <li><b>2026-12-27 已装好并接上画布台</b>：shuohao-skills 七个短剧技能（<code>D:\AI\shuohao-skills</code>，junction 挂进本机技能目录），七个自测全绿、样例 18 门通过并导出 H3 投产包，详见「三·补十七」。「storyboard.json → 画布台出片」桥接已落地：支持 HTTP 预览/建画布、对话栏一句话建图开拍、画布底部「从分镜出片」弹窗，已实测真出片并拼接成片，详见「三·补十九」。</li>
       <li><b>2026-12-27 13:53:59 已用烁皓五层技能独立出作品并接通画布台</b>：原创微短剧《雨夜密钥》跑完大纲(14门)/角色(全过)/美术(全过)/剧本(10门)/分镜(18门)五层质量门，导出 0 缺图 H3 投产包；智能体一次 <code>opentv_film_build</code> 自建 15 节点画布（第 3 段反序 3 张参考图），真出片拼成 34.649 秒成片并支持事后追问查进度，详见「三·补二十」。后续可直接用这套「技能写戏 → 画布台出片」流水线量产；多段正式成片若需更高画质可把段落 <code>resolution</code> 切到 <code>720p</code> 或文戏段切 <code>official</code> 渠道。</li>
+      <li><b>2026-12-27 16:40 方案二原生工具 opentv_shuohao_pipeline 端到端跑通并出成片</b>：同原著《雨夜密钥》由 OpenTV 智能体只调 1 次工具自己跑完烁皓五层（独立复核 14/2/1+1/10/18 门全过、上游 31.7s、0 空画布）并自动开拍，两段各约 21 分钟一次成功拼成 28.773s 成片；台词 100% 忠于原著且本地语音识别 4 句全中。期间修复本地 ComfyUI 15 分钟硬编码超时为 45 分钟、设定图 LCS 模糊复用、失败熔断与台词错峰排版。与方案一对比详见「三·补二十一」。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
 
 
