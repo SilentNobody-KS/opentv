@@ -54,10 +54,12 @@ export function createShuohaoMcpTools(hooks: ShuohaoToolHooks): McpToolDefinitio
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
+        const userImageModel = (await deps.providers.getUserSettings()).defaultModels?.image || undefined;
         const runtime: PipelineRuntime = {
           store: deps.projectStore,
           providers: deps.providers,
           projectId,
+          ...(userImageModel ? { imageModel: userImageModel } : {}),
           buildCanvas: async (opts) => {
             const built = await buildFilmCanvasFromStoryboard(deps.projectStore, projectId, opts);
             hooks.onBuilt(deps, projectId, built.canvas.id);
@@ -85,7 +87,7 @@ export function createShuohaoMcpTools(hooks: ShuohaoToolHooks): McpToolDefinitio
         }, runtime);
 
         const f = res.film;
-        const gateText = res.gateSummary.map((g) => `${g.layer}=${g.attempts}${ZH["m3"]}`).join('，');
+        const gateText = res.gateSummary.map((g) => g.attempts === 0 ? `${g.layer}${ZH["m8"]}` : `${g.layer}=${g.attempts}${ZH["m3"]}`).join('，');
         const out = {
           canvasId: f?.canvasId,
           canvasRevision: f ? (await deps.projectStore.getCanvas(projectId, f.canvasId)).revision : undefined,

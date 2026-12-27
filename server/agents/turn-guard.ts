@@ -1,3 +1,4 @@
+import ZH from '../shuohao/zh-copy.json' with { type: 'json' };
 import { actionBlockMessage, type ActionBlockReason } from '../../shared/agent-action.ts';
 import { randomUUID } from 'node:crypto';
 import type { AgentCanvasReceipt, CanvasDocument, AgentExecutionMode, AgentExplicitSettings, AgentSession, WorkflowJob } from '../../shared/types.ts';
@@ -67,6 +68,7 @@ const executeTools = new Set([
 ]);
 // The film pipeline builds a canvas and then keeps working on it inside one turn.
 const filmTools = new Set(['film_presets', 'film_build', 'film_start', 'film_status', 'film_cancel', 'shuohao_pipeline']);
+const shuohaoFailures = new WeakMap<object, { count: number }>();
 
 function canvasChanges(before: CanvasDocument, after: CanvasDocument): AgentCanvasReceipt {
   const old = new Map(before.nodes.map(node => [node.id, node]));
@@ -277,6 +279,10 @@ export class TurnGuard {
     if (this.filmIntent && (name === 'create_canvas' || name === 'instantiate_template')) {
       throw new Error('This turn is routed to the film pipeline. Call opentv_film_build (it creates the finished canvas itself) instead of creating a blank canvas.');
     }
+    const sgFail = shuohaoFailures.get(this);
+    if (sgFail && sgFail.count >= 2) {
+      throw new Error(ZH.tgShuohaoHalt);
+    }
     // The film pipeline creates and owns its canvas; its tools validate the target themselves.
     const isFilm = filmTools.has(name);
     const filmTarget = this.createdThisTurn !== undefined && args.canvasId === this.createdThisTurn;
@@ -351,7 +357,19 @@ export class TurnGuard {
       ) {
         throw new CanvasRevisionConflictError(String(args.expectedRevision), b.revision);
       }
-      const result = await run();
+      let result: Awaited<T>;
+      try {
+        result = await run();
+      } catch (err) {
+        if (name === 'shuohao_pipeline') {
+          const st = shuohaoFailures.get(this) ?? { count: 0 };
+          st.count += 1;
+          shuohaoFailures.set(this, st);
+          const baseMsg = err instanceof Error ? err.message : String(err);
+          throw new Error(`${baseMsg}${ZH.tgShuohaoRetryHint}`);
+        }
+        throw err;
+      }
       const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument; runStarted?: boolean };
       if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build' || name === 'shuohao_pipeline') {
         const created = output.canvasId ?? output.canvas?.id;

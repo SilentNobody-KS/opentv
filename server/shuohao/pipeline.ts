@@ -1,5 +1,5 @@
 import ZH from './zh-copy.json' with { type: 'json' };
-import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProjectStore } from '../projects/store.ts';
 import type { ProviderService } from '../providers/store.ts';
@@ -51,12 +51,14 @@ export interface ShuohaoPipelineOptions {
   signal?: AbortSignal;
   textModel?: string;
   textProviderId?: string;
+  imageModel?: string;
 }
 
 export interface PipelineRuntime {
   store: ProjectStore;
   providers: Pick<ProviderService, 'generateText'> & Partial<Pick<ProviderService, 'generateImage'>>;
   projectId: string;
+  imageModel?: string;
   buildCanvas?: (opts: StoryboardInputOptions & {
     localImages?: Record<string, string>;
     imagesDir?: string;
@@ -155,6 +157,24 @@ function fuzzyAssetMatch(assets: Array<{ relativePath: string; name?: string }>,
   return undefined;
 }
 
+function lcsLen(a: string, b: string): number {
+  const s1 = (a || '').toLowerCase();
+  const s2 = (b || '').toLowerCase();
+  if (!s1 || !s2) return 0;
+  const dp = Array.from({ length: s2.length + 1 }, () => 0);
+  let best = 0;
+  for (let i = 1; i <= s1.length; i++) {
+    let prev = 0;
+    for (let j = 1; j <= s2.length; j++) {
+      const tmp = dp[j];
+      dp[j] = s1[i - 1] === s2[j - 1] ? prev + 1 : dp[j];
+      if (dp[j] > best) best = dp[j];
+      prev = tmp;
+    }
+  }
+  return best;
+}
+
 async function findSheetInDir(rootDir: string, names: string[]): Promise<string | null> {
   const out: string[] = [];
   const walk = async (dir: string, depth: number) => {
@@ -171,15 +191,33 @@ async function findSheetInDir(rootDir: string, names: string[]): Promise<string 
   };
   await walk(rootDir, 0);
   for (const n of names) {
+    if (!n) continue;
     const target = `${n}-sheet`.toLowerCase();
     const exact = out.find((f) => path.basename(f, path.extname(f)).toLowerCase() === target);
     if (exact) return exact;
   }
   for (const n of names) {
+    if (!n) continue;
     const inc = out.find((f) => path.basename(f).toLowerCase().includes(n.toLowerCase()) && f.toLowerCase().includes('sheet'));
     if (inc) return inc;
   }
-  return null;
+  // Fuzzy LCS >= 2 chars (prefer sheet files with highest LCS overlap, e.g. 暴雨天台 vs 雨夜天台).
+  let bestFile: string | null = null;
+  let bestScore = 1;
+  for (const f of out) {
+    const stem = path.basename(f, path.extname(f)).replace(/-sheet$/i, '');
+    for (const n of names) {
+      if (!n) continue;
+      const score = lcsLen(n, stem);
+      const bonus = f.toLowerCase().includes('sheet') ? 0.5 : 0;
+      const total = score + bonus;
+      if (score >= 2 && total > bestScore) {
+        bestScore = total;
+        bestFile = f;
+      }
+    }
+  }
+  return bestFile;
 }
 
 export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: PipelineRuntime): Promise<ShuohaoPipelineResult> {
@@ -198,6 +236,11 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   const workDir = path.resolve(opts.workDir?.trim() || path.join(proj.rootDir || '.', 'assets', 'shuohao', `run-${stamp}`));
   await mkdir(workDir, { recursive: true });
   const novelFile = path.join(workDir, 'novel-source.txt');
+  let prevNovelText = '';
+  let prevNovelErr: unknown;
+  if (await existsFile(novelFile)) {
+    try { prevNovelText = (await readFile(novelFile, 'utf8')).trim(); } catch (err) { prevNovelText = ''; prevNovelErr = err; }
+  }
   await writeFile(novelFile, novelText, 'utf8');
 
   const sourceTitle = (opts.title || '').trim()
@@ -206,7 +249,31 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   const targetSeconds = Math.max(15, Math.min(90, Math.round(opts.targetSeconds || 30)));
   const maxAttempts = Math.max(1, Math.min(4, opts.maxGateAttempts || 3));
   const gateSummary: GateRecord[] = [];
-  const stageLog = (stage: string, info: string) => rt.onStage?.(stage, info);
+  const logPath = path.join(workDir, 'pipeline-log.jsonl');
+  const stageLog = (stage: string, info: string) => {
+    void appendFile(logPath, JSON.stringify({ at: new Date().toISOString(), stage, info }) + '\n', 'utf8').catch((err: unknown) => { rt.onStage?.('log-write-failed', String(err)); });
+    rt.onStage?.(stage, info);
+  };
+  if (prevNovelErr) stageLog('cache-read', String(prevNovelErr));
+  let upstreamCached = prevNovelText === novelText.trim();
+  if (upstreamCached) stageLog('cache', ZH["p110"]);
+  const tryCachedLayer = async (filePath: string, cliScript: string, validateArgs: string[], layerName: string): Promise<Dict | null> => {
+    if (!upstreamCached || !(await existsFile(filePath))) return null;
+    try {
+      const cached = JSON.parse(await readFile(filePath, 'utf8')) as Dict;
+      const res = await runShuohaoCli(cliScript, ['validate', filePath, ...validateArgs], workDir, { timeoutMs: 90_000, ...(opts.signal ? { signal: opts.signal } : {}) });
+      if (res.ok) {
+        gateSummary.push({ layer: layerName, ok: true, attempts: 0, summary: `${ZH["p109"]}${lastLines(res.detail, 2)}` });
+        stageLog(layerName, `${ZH["p107"]}${filePath}${ZH["p108"]}`);
+        return cached;
+      }
+      stageLog(layerName, `${ZH["p106"]}${lastLines(res.detail, 3)}`);
+    } catch (err) {
+      stageLog(layerName, `${ZH["p105"]}${(err as Error).message}`);
+    }
+    upstreamCached = false;
+    return null;
+  };
 
   async function askJson(system: string, user: string, maxTokens: number, repair?: string): Promise<Dict | null> {
     const fullUser = repair ? `${user}${ZH["p96"]}${repair}` : user;
@@ -249,10 +316,11 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   ].join('\n');
 
   const outlinePath = path.join(workDir, 'outline.json');
-  let outline: Dict = {};
+  const cachedOutline = await tryCachedLayer(outlinePath, scripts.outline, ['--no-log'], ZH["p82"]);
+  let outline: Dict = cachedOutline || {};
   let lastOutlineErr = '';
-  let olPassed = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let olPassed = Boolean(cachedOutline);
+  for (let attempt = 1; !cachedOutline && attempt <= maxAttempts; attempt++) {
     const frag = (await askJson(olSystem, olUser, 1300, lastOutlineErr || undefined)) || {};
     outline = buildOutlineFromFragment(frag, { novelText, targetSeconds, sourceTitle });
     await writeJsonFile(outlinePath, outline);
@@ -265,7 +333,7 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     lastOutlineErr = lastLines(res.detail, 8);
     stageLog('outline', `${ZH["p80"]}${attempt}${ZH["p81"]}${lastOutlineErr.slice(0, 140)}`);
   }
-  if (!olPassed) throw new ShuohaoGateError(ZH["p79"], maxAttempts, lastOutlineErr);
+  if (!cachedOutline && !olPassed) throw new ShuohaoGateError(ZH["p79"], maxAttempts, lastOutlineErr);
 
   /* ---------------- Stage 2: Cast ---------------- */
   stageLog('characters', ZH["p78"]);
@@ -286,10 +354,11 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   ].join('\n');
 
   const castPath = path.join(workDir, 'cast.json');
-  let cast: Dict = {};
+  const cachedCast = await tryCachedLayer(castPath, scripts.characters, [novelFile, '--no-log'], 'novel-characters');
+  let cast: Dict = cachedCast || {};
   let lastCastErr = '';
-  let csPassed = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let csPassed = Boolean(cachedCast);
+  for (let attempt = 1; !cachedCast && attempt <= maxAttempts; attempt++) {
     const frag = (await askJson(csSystem, csUser, 1500, lastCastErr || undefined)) || {};
     cast = mergeCastFromSeedAndFragment(castSeed, frag, { novelText, outline });
     await writeJsonFile(castPath, cast);
@@ -302,7 +371,7 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     lastCastErr = lastLines(res.detail, 10);
     stageLog('characters', `${ZH["p66"]}${attempt}${ZH["p67"]}${lastCastErr.slice(0, 140)}`);
   }
-  if (!csPassed) throw new ShuohaoGateError(ZH["p65"], maxAttempts, lastCastErr);
+  if (!cachedCast && !csPassed) throw new ShuohaoGateError(ZH["p65"], maxAttempts, lastCastErr);
 
   /* ---------------- Stage 3: Art ---------------- */
   stageLog('art', ZH["p64"]);
@@ -318,10 +387,11 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   ].join('\n');
 
   const artPath = path.join(workDir, 'art.json');
-  let art: Dict = {};
+  const cachedArt = await tryCachedLayer(artPath, scripts.art, ['--outline', outlinePath, '--cast', castPath, '--no-log'], 'novel-art');
+  let art: Dict = cachedArt || {};
   let lastArtErr = '';
-  let arPassed = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let arPassed = Boolean(cachedArt);
+  for (let attempt = 1; !cachedArt && attempt <= maxAttempts; attempt++) {
     const frag = (await askJson(arSystem, arUser, 1500, lastArtErr || undefined)) || {};
     art = mergeArtFromSeedAndFragment(artSeed, frag, { outline, cast });
     await writeJsonFile(artPath, art);
@@ -334,7 +404,7 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     lastArtErr = lastLines(res.detail, 10);
     stageLog('art', `${ZH["p55"]}${attempt}${ZH["p56"]}${lastArtErr.slice(0, 140)}`);
   }
-  if (!arPassed) throw new ShuohaoGateError(ZH["p54"], maxAttempts, lastArtErr);
+  if (!cachedArt && !arPassed) throw new ShuohaoGateError(ZH["p54"], maxAttempts, lastArtErr);
 
   /* ---------------- Reference sheets (reuse or OpenTV image channel) ---------------- */
   stageLog('sheets', ZH["p53"]);
@@ -399,26 +469,63 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
       }
     }
 
-    if (!copiedFrom && opts.generateMissingSheets !== false && rt.providers.generateImage) {
-      try {
-        const imgRes = await rt.providers.generateImage({
-          prompt: ent.prompt,
-          negativePrompt: ent.negativePrompt,
-          aspectRatio: '16:9',
-          ...(opts.signal ? { signal: opts.signal } : {}),
-        });
-        const out = imgRes.outputs?.[0];
-        if (out?.buffer && out.buffer.length > 64) {
-          await writeFile(dest, out.buffer);
-          copiedFrom = dest;
-          sourceTag = `${ZH["p49"]}${imgRes.modelId})`;
-        } else if (out?.savedPath && (await existsFile(out.savedPath))) {
-          await copyFile(out.savedPath, dest);
-          copiedFrom = out.savedPath;
-          sourceTag = `${ZH["p48"]}${imgRes.modelId})`;
+    if (!copiedFrom) {
+      let bestAsset: (typeof projectImages)[number] | null = null;
+      let bestScore = 2.4;
+      for (const a of projectImages) {
+        const an = (a.name || path.basename(a.relativePath)).replace(/\.[^.]+$/, '').replace(/-sheet$/i, '');
+        for (const n of keys) {
+          const score = lcsLen(n, an);
+          if (score >= 2) {
+            const total = score + (a.relativePath.toLowerCase().includes('sheet') ? 0.5 : 0);
+            if (total > bestScore) { bestScore = total; bestAsset = a; }
+          }
         }
-      } catch (err) {
-        stageLog('sheets', `${ent.name}${ZH["p47"]}${(err as Error).message.slice(0, 120)}`);
+      }
+      if (bestAsset) {
+        const abs = await rt.store.resolveAssetAbsolutePath(rt.projectId, bestAsset.relativePath);
+        await copyFile(abs, dest);
+        copiedFrom = abs;
+        sourceTag = `${ZH["p51"]}${bestAsset.relativePath})`;
+        stageLog('sheets', `${ent.name}${ZH["p104"]}${bestAsset.name}`);
+      }
+    }
+
+    if (!copiedFrom && opts.generateMissingSheets !== false && rt.providers.generateImage) {
+      const imgErrors: string[] = [];
+      const preferred = opts.imageModel || rt.imageModel || 'local/minimax-h3-image';
+      const candidates = [...new Set([preferred, 'local/minimax-h3-image'].filter(Boolean))];
+      for (const m of candidates) {
+        try {
+          const imgRes = await rt.providers.generateImage({
+            model: m,
+            prompt: ent.prompt,
+            negativePrompt: ent.negativePrompt,
+            aspectRatio: '16:9',
+            ...(opts.signal ? { signal: opts.signal } : {}),
+          });
+          const out = imgRes.outputs?.[0];
+          if (out?.buffer && out.buffer.length > 64) {
+            await writeFile(dest, out.buffer);
+            copiedFrom = dest;
+            sourceTag = `${ZH["p49"]}${imgRes.modelId})`;
+            break;
+          }
+          if (out?.savedPath && (await existsFile(out.savedPath))) {
+            await copyFile(out.savedPath, dest);
+            copiedFrom = out.savedPath;
+            sourceTag = `${ZH["p48"]}${imgRes.modelId})`;
+            break;
+          }
+          imgErrors.push(`${m}: empty output`);
+        } catch (err) {
+          const msg = `${m}: ${(err as Error).message.slice(0, 180)}`;
+          imgErrors.push(msg);
+          stageLog('sheets', `${ent.name}${ZH["p47"]}${msg}`);
+        }
+      }
+      if (!copiedFrom) {
+        throw new Error(`${ZH["p45"]}${ent.name}${ZH["p46"]} [generateImage errors: ${imgErrors.join(' | ')}]`);
       }
     }
 
@@ -447,10 +554,11 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
   ].join('\n');
 
   const scriptPath = path.join(workDir, 'script.json');
-  let script: Dict = {};
+  const cachedScript = await tryCachedLayer(scriptPath, scripts.script, ['--outline', outlinePath, '--art', artPath, '--no-log'], ZH["p29"]);
+  let script: Dict = cachedScript || {};
   let lastScriptErr = '';
-  let scPassed = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let scPassed = Boolean(cachedScript);
+  for (let attempt = 1; !cachedScript && attempt <= maxAttempts; attempt++) {
     const frag = (await askJson(scSystem, scUser, 1300, lastScriptErr || undefined)) || {};
     script = buildScriptFromSeedAndFlow(scriptSeed, frag, { outline, art });
     await writeJsonFile(scriptPath, script);
@@ -463,7 +571,7 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     lastScriptErr = lastLines(res.detail, 10);
     stageLog('script', `${ZH["p27"]}${attempt}${ZH["p28"]}${lastScriptErr.slice(0, 140)}`);
   }
-  if (!scPassed) throw new ShuohaoGateError(ZH["p26"], maxAttempts, lastScriptErr);
+  if (!cachedScript && !scPassed) throw new ShuohaoGateError(ZH["p26"], maxAttempts, lastScriptErr);
 
   /* ---------------- Stage 5: Storyboard ---------------- */
   stageLog('storyboard', ZH["p25"]);
@@ -506,15 +614,20 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     });
   };
 
-  for (const pseg of planned) {
-    ingestVisuals(pseg, await buildVisualsForSegment(pseg));
+  const storyboardPath = path.join(workDir, 'storyboard.json');
+  const cachedSb = await tryCachedLayer(storyboardPath, scripts.storyboard, [
+    '--script', scriptPath, '--outline', outlinePath, '--cast', castPath, '--art', artPath, '--no-log',
+  ], ZH["p8"]);
+  if (!cachedSb) {
+    for (const pseg of planned) {
+      ingestVisuals(pseg, await buildVisualsForSegment(pseg));
+    }
   }
 
-  const storyboardPath = path.join(workDir, 'storyboard.json');
-  let storyboard: Dict = {};
+  let storyboard: Dict = cachedSb || {};
   let lastSbErr = '';
-  let sbPassed = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  let sbPassed = Boolean(cachedSb);
+  for (let attempt = 1; !cachedSb && attempt <= maxAttempts; attempt++) {
     storyboard = buildStoryboardFromCuts(script, outline, cast, art, planned, visuals, { summaryEnBySegment });
     await writeJsonFile(storyboardPath, storyboard);
     const res = await runShuohaoCli(scripts.storyboard, [
@@ -533,7 +646,7 @@ export async function runShuohaoPipeline(opts: ShuohaoPipelineOptions, rt: Pipel
     const targets = mentionedIds.size ? planned.filter((p) => mentionedIds.has(p.segmentId)) : planned.slice(0, 1);
     for (const pseg of targets) ingestVisuals(pseg, await buildVisualsForSegment(pseg, lastSbErr));
   }
-  if (!sbPassed) throw new ShuohaoGateError(ZH["p5"], maxAttempts, lastSbErr);
+  if (!cachedSb && !sbPassed) throw new ShuohaoGateError(ZH["p5"], maxAttempts, lastSbErr);
 
   /* ---------------- Official HTML reports + H3 pack (post-gate) ---------------- */
   stageLog('render', ZH["p4"]);
