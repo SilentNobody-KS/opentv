@@ -845,10 +845,10 @@
     </div>
 
     <div class="note" style="margin-top:14px">
-      <b>和本机画布台怎么接（这是最值得做的一步，等你点头）</b>
-      <div class="row" style="padding-top:8px"><span class="lab">·</span>它的 <code>storyboard.json</code> 每段本来就有「段时长 + 参考图 + 六段式 H3 提示词」，正好等于画布台成片预设里的一条镜头；写个转换器就能把「剧本分镜」直接摊成 <code>henshin-duel</code> 那样的预设。</div>
-      <div class="row"><span class="lab">·</span>接上之后链路变成：小说/点子 → 大纲 → 角色 → 美术 → 剧本 → 分镜（全部脚本校验，不靠模型自觉）→ 画布台一键出片。中间每一层都有 JSON 可回改，改完重跑校验，不会像现在这样全靠一句提示词碰运气。</div>
-      <div class="row"><span class="lab">·</span>参考图那一环可以指到本机 ComfyUI 8188（Qwen-Image / V3），零成本出角色与场景设定图，再回填给分镜和出片。</div>
+      <b>和本机画布台怎么接（✅ 2026-12-27 已落地并真跑成片，见「三·补十九」）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>转换器、每段独立参考图节点、HTTP 接口、<code>opentv_film_build</code> 一键「分镜→建图→开拍→掉线自汇报」、界面「从分镜出片」弹窗均已写进画布台并推送 fork，详见「三·补十九」。</div>
+      <div class="row"><span class="lab">·</span>现在的完整链路：小说/点子 → 大纲 → 角色 → 美术 → 剧本 → 分镜（18 道质量门脚本校验，不靠模型自觉）→ 画布台直接读 <code>storyboard.json</code> 建图出片，中间每层都有 JSON 可回改、改完重跑校验。</div>
+      <div class="row"><span class="lab">·</span>参考图那一环可指到本机 ComfyUI 8188（Qwen-Image / V3），零成本出角色与场景设定图，转换器支持 <code>imagesDir</code> 按主体名自动搜图回填。</div>
     </div>
   </section>
 
@@ -888,6 +888,68 @@
       <b>还剩下的边界（说清楚，不糊）</b>
       <div class="row" style="padding-top:8px"><span class="lab">·</span>壳缓存是「网络优先、失败才用缓存」，所以后台正常时永远拿最新构建，不会卡在旧版本。</div>
       <div class="row"><span class="lab">·</span>若浏览器清过站点数据或第一次打开，壳缓存还没建立，那种情况下后台又正好挂着，仍会看到一次浏览器断连页——按 F5 一次就好。看门狗把这段窗口压到 3 秒内。</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三·补十九、烁皓分镜 storyboard.json 直通画布台出片：对话一次建图开拍 + 界面弹窗导入，真出片拼接验收（2026-12-27 11:55 · 已落地已成片）</h2>
+    <div class="row">用户拍板「值得做就马上去做」后，把「烁皓 <code>novel-storyboard</code> 的 <code>storyboard.json</code> → 画布台多段成片画布 → 自动逐段生成 → 自动拼接」整条桥写进了画布台本体（不另建独立程序），并已完成「它自己动嘴」真出片与界面实测。代码提交 <code>9ddd454</code>，已推送个人 fork <code>origin/main</code>。</div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>一、落进画布台的 6 块能力（全部在仓库内）</h3>
+      <table class="row">
+        <tr><th>模块</th><th>做了什么</th><th>关键文件</th></tr>
+        <tr><td>分镜转换器</td><td>读 <code>storyboard</code>（内联）或 <code>storyboardPath</code>；给了路径自动在同目录找 <code>script/outline/art.json</code>（也支持后缀名与显式传入）。校验 ≤15 秒/段、六段 Ref2VA 标题齐全、<code>[Shot k]</code> 数等于切数、Picture 编号从 1 连续；按「场景 → 画内人物（去重、排除 VO）→ 画内道具」推导每段 <code>&lt;Picture N&gt;</code> 顺序，名称查 outline/art 映射。可选调烁皓脚本跑 18 门质量门（在临时目录跑、带 <code>--no-log</code>、跑完清理，失败不建画布）。</td><td><code>server/film/storyboard.ts</code></td></tr>
+        <tr><td>每段独立参考图节点</td><td>新增 <code>FilmPreset.perShotRefNodes</code>：每段一行，该段的 <code>P1, P2, …</code> 各占一个独立图片节点（同行同 y、x 递增），视频节点排在右侧，拼接编辑器入边源 y 递增。这样绕过执行器按「源节点 y（差 &gt;20）再 x」给 <code>ref_image</code> 排序导致的共享参考图错序坑——第 2 段把 <code>P1=C02, P2=C01</code> 反过来挂也不会错。内置 3 个旧预设布局不变。</td><td><code>server/film/plan.ts</code>、<code>build.ts</code></td></tr>
+        <tr><td>参考图来源与缺图兜底</td><td>三种给图方式可混用：<code>assets</code>（主体→项目内素材相对路径或唯一片段如 <code>ref1</code>）、<code>localImages</code>（主体→本机图片绝对路径，建画布时才导入，预览只给建议不写库）、<code>imagesDir</code>（自动递归搜 <code>&lt;slug&gt;-sheet.png</code> 或 <code>character-refs</code> 的 <code>front-full.vN.png</code>）。<code>allowMissingRefs</code> 开启时缺图段整段降级为文生视频并改写 <code>&lt;Picture N&gt;</code> 标记（不部分挂图造成错位），结果附 <code>fallbackSegments</code>；关闭则缺图直接报错。</td><td><code>server/film/storyboard.ts</code>、<code>build.ts</code></td></tr>
+        <tr><td>HTTP 与渠道</td><td>新增 <code>POST /api/projects/:id/films/storyboard-preview</code>（预览映射、不落库）与 <code>POST .../films/from-storyboard</code>（建画布，<code>start:true</code> 后台开拍；开拍失败也返回画布与 <code>startError</code> 不丢图）。渠道 <code>v3</code>（Singularity V3，默认，机甲/动作/光效）/ <code>official</code>（官方 Ref2V，人脸稳、文戏）/ <code>freevideo</code>。</td><td><code>server/film/storyboard-http.ts</code></td></tr>
+        <tr><td>智能体一次调用建图+开拍</td><td>扩展已有 <code>opentv_film_build</code>（不新增工具名，天然在白名单内、auto 模式不弹确认）：分镜分支默认 <code>allowMissingRefs:true</code>（适合无人值守），传 <code>start:true</code> 建完立即起跑并写入 <code>turn.filmStarted</code>；<code>turn-guard</code> 看到 <code>runStarted:true</code> 即提示「已开拍、禁止再调 film_start、直接汇报」；模型中途被显存让位掉线时服务端照旧自动补「已开工」汇报。成片意图关键词与 <code>agent-directive.txt</code> 已加分镜路径规则。</td><td><code>server/mcp/film-tools.ts</code>、<code>turn-guard.ts</code>、<code>intent.json</code>、<code>agent-directive.txt</code></td></tr>
+        <tr><td>H3 参考图扩容与界面弹窗</td><td>ComfyUI 出片工作流参考图槽位从 4 扩到 9（LoadImage 节点 13–17 带编号前缀，未接图的槽位自动清理）。界面底部栏新增「从分镜出片」按钮（胶片图标），弹窗支持本机路径或选本地 JSON 文件、自动找配套 script.json、选 V3/Official/FreeVideo 与分辨率、预览段明细与每段 Picture 顺序、下拉框逐主体选参考图并看缩略图、「导出预设 JSON」下载、「生成成片画布」（可勾选立即开拍与缺图降级）。</td><td><code>workflows/h3-comfyui-r2v.json</code>、<code>local-video.ts</code>、<code>StoryboardImportModal.tsx</code>、<code>CanvasBottomBar.tsx</code></td></tr>
+      </table>
+      <div class="row" style="padding-top:8px"><span class="lab">校验</span>新增单测 <code>tests/film-storyboard.test.ts</code> 4/4 通过；<code>typecheck:server</code>、<code>typecheck:web</code>、<code>lint:ui</code>、<code>lint:icons</code>、harness size/ratchet 全过；<code>npm run build</code> 成功。踩坑记录：仓库 size 门限把超 800 行旧文件冻结在原行数，所以路由与前端 API 请求分别独立成新文件，<code>server/index.ts</code> 保持 3978 行不增。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>二、界面入口实测（无头浏览器真点真填，0 页面报错）</h3>
+      <div class="row">打开画布工作区，底部栏左侧出现「从分镜出片」按钮；点开弹窗填分镜路径 → 「解析并预览映射」，正确列出 <code>E01-01（6s / 2 切，P1=C01 · P2=C02）</code> 与 <code>E01-02（6s / 2 切，P1=C02 · P2=C01）</code>；给 C01/C02 下拉选好 ref1.png / ref2.png 后显示缩略图与「全部主体均已配好参考图」。<a href="file:///D:/项目/openTV/assets/shots/分镜出片-底部栏入口.png">底部栏截图原图</a></div>
+      <div style="margin-top:8px">
+        <a href="file:///D:/项目/openTV/assets/shots/分镜出片-弹窗映射.png" title="点击查看原图"><img src="file:///D:/项目/openTV/assets/shots/分镜出片-弹窗映射.png" style="width:640px;max-width:100%;border-radius:8px" alt="从分镜出片弹窗：两段明细与 Picture 顺序、两个主体下拉映射与缩略图"></a>
+        <div style="font-size:12px;opacity:.7;margin-top:4px"><a href="file:///D:/项目/openTV/assets/shots/分镜出片-弹窗映射.png">点击打开弹窗原图（1600×1000）</a></div>
+      </div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>三、「它自己动嘴」端到端实跑：一句话 → 一次建图开拍 → 真出片自动拼接</h3>
+      <div class="row"><span class="lab">输入</span>向画布台对话栏发指令（演示分镜在 <a href="file:///D:/AI/shuohao-skills-demo/opentv-bridge/机甲变身练剑演示/机甲变身练剑-storyboard.json">机甲变身练剑-storyboard.json</a>，自建 2 段共 12 秒合规 Ref2VA 提示词，专测段 2 Picture 反序）：让智能体传 <code>storyboardPath</code>、<code>assets: {"C01":"ref1","C02":"ref2"}</code>、<code>channel:"v3"</code>、<code>resolution:"480p"</code>、<code>start:true</code>。</div>
+      <div class="row"><span class="lab">工具调用</span>智能体（本地大模型 <code>qwen36-vl</code>）全程只调用了 <b>1 次</b> <code>opentv_film_build</code>：<b>0 次 <code>create_canvas</code>（没建空画布）</b>、<b>0 次重复 <code>opentv_film_start</code></b>，也没弹任何授权确认。</div>
+      <div class="row"><span class="lab">自建汇报</span>从模型回复（03:43:39）到工具执行完（03:43:41）再吐出「已开工」总结（03:43:44）共约 5 秒：会话状态回到 <code>idle</code>，汇报原文「已开工：在画布 canvas-8-5d15 上按 2 个镜头依次生成并自动拼接成片，任务号 film-f9ac81a2……」，消息卡片 <code>canvasReceipt</code> 正确绑定新建画布。</div>
+      <div class="row"><span class="lab">画布接线</span>新建 <b>唯一 1 张画布</b> <code>canvas-8-5d15</code>「机甲变身练剑演示 (2 segments · 12s)」（项目画布数 7 → 8，无多余空画布），7 节点 6 连线（4 参考图 + 2 视频 + 1 拼接编辑器）。按源节点 y,x 排序校验视频节点 <code>ref_image</code> 实际收到的图：段 1 = <code>ref1 → ref2</code>，段 2 = <code>ref2 → ref1</code>，与各自 <code>subject_definitions</code> 里 <code>&lt;Picture 1&gt;/&lt;Picture 2&gt;</code> 完全一致。两段均为 <code>reference-to-video</code>，模型 <code>local/minimax-h3-v3</code>、渠道 <code>local-comfyui-8188</code>，分辨率 480p。</div>
+      <div class="row"><span class="lab">真实渲染</span>ComfyUI 实载 <code>Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors</code>（864×480、158 帧 @24fps），两段均 <b>第 1 次尝试就成功</b>：段 1 耗时 365.3 秒（6.08 分钟），段 2 耗时 350.4 秒（5.84 分钟），随后拼接编辑器自动完成，运行 <code>film-f9ac81a2</code> 状态 <code>completed</code>（11:43:41 起跑 → 11:55:39 成片，全程 12 分钟零人工干预）。</div>
+      <div class="row"><span class="lab">成片参数</span>拼接成片 <code>assets/videos/final-1798343737954-de28ff47-ef88-4764-b725-95484d5d4581.mp4</code>：ffprobe 实测 <b>1280×720、h264 + aac（带音效轨）、24fps、时长 13.191 秒、5.96 MB</b>。<a href="file:///D:/项目/龙城飞渡/assets/videos/final-1798343737954-de28ff47-ef88-4764-b725-95484d5d4581.mp4">点击直接打开这条成片原视频</a></div>
+      <div class="row"><span class="lab">显存互斥</span>起跑后显存守护按机制让本地大模型让位给渲染；成片完成后本地大模型已<b>自动回拉恢复在线</b>（实测 8080 <code>/v1/models</code> 返回 1 个模型），对话会话保持 <code>idle</code>。</div>
+    </div>
+
+    <div class="trace" style="margin-top:14px">
+      <h3>四、成片抽帧（直接从 13.19 秒拼接成片里抽的 4 帧，验证顺序没错位）</h3>
+      <table class="row">
+        <tr>
+          <td><a href="file:///D:/项目/openTV/assets/shots/分镜成片-第1段变身起.png" title="点击原图"><img src="file:///D:/项目/openTV/assets/shots/分镜成片-第1段变身起.png" style="width:300px;border-radius:6px" alt="第1段 1.5 秒"></a><br><span style="font-size:12px"><b>1.5s · 段1（P1=ref1 黑裙女子）</b>：<br>黑裙女子天台双臂红色能量环组装起手</span> <a href="file:///D:/项目/openTV/assets/shots/分镜成片-第1段变身起.png">原图</a></td>
+          <td><a href="file:///D:/项目/openTV/assets/shots/分镜成片-第1段机甲现.png" title="点击原图"><img src="file:///D:/项目/openTV/assets/shots/分镜成片-第1段机甲现.png" style="width:300px;border-radius:6px" alt="第1段 5.5 秒"></a><br><span style="font-size:12px"><b>5.5s · 段1（P2=ref2 机甲女武神）</b>：<br>黑红机甲甲片着装，身后浮现女武神与大剑</span> <a href="file:///D:/项目/openTV/assets/shots/分镜成片-第1段机甲现.png">原图</a></td>
+        </tr>
+        <tr>
+          <td><a href="file:///D:/项目/openTV/assets/shots/分镜成片-第2段女武神剑.png" title="点击原图"><img src="file:///D:/项目/openTV/assets/shots/分镜成片-第2段女武神剑.png" style="width:300px;border-radius:6px" alt="第2段 8.5 秒"></a><br><span style="font-size:12px"><b>8.5s · 段2（P1 换成 ref2 女武神）</b>：<br>红光 V 面罩机甲女武神双手握巨剑练剑特写</span> <a href="file:///D:/项目/openTV/assets/shots/分镜成片-第2段女武神剑.png">原图</a></td>
+          <td><a href="file:///D:/项目/openTV/assets/shots/分镜成片-第2段练剑末.png" title="点击原图"><img src="file:///D:/项目/openTV/assets/shots/分镜成片-第2段练剑末.png" style="width:300px;border-radius:6px" alt="第2段 11.8 秒"></a><br><span style="font-size:12px"><b>11.8s · 段2（P2 换成 ref1 黑裙女子）</b>：<br>巨剑横扫红光划过，黑裙女子在天台边旁站注视</span> <a href="file:///D:/项目/openTV/assets/shots/分镜成片-第2段练剑末.png">原图</a></td>
+        </tr>
+      </table>
+      <div class="row" style="padding-top:8px"><span class="lab">结论</span>段 1 是「女子为主体、机甲在后」，段 2 反序后是「机甲女武神主体练剑特写、黑裙女子在天台边旁站」，两段都精准对上各自提示词里的 <code>&lt;Picture 1&gt;</code>/<code>&lt;Picture 2&gt;</code>，证明「每段独立参考图节点 + 严格 Picture 顺序」在真出片里生效了。</div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      <b>以后日常怎么用（两条路任选）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">① 界面点</span>画布底部栏点「从分镜出片」→ 粘贴 <code>storyboard.json</code> 路径（或选本地 JSON 文件）→ 点「解析并预览映射」→ 在下拉框给每个主体选好参考图（或用设定图目录自动匹配）→ 选渠道（机甲动作选 V3，人脸文戏选 Official）→ 按需勾「立即开拍」→ 点「生成成片画布」，自动跳到新画布逐段生成并拼接。</div>
+      <div class="row"><span class="lab">② 对话说</span>在画布台对话栏给分镜路径和参考图映射（如「把 <code>storyboardPath</code> 设为分镜路径，<code>assets</code> 传主体到素材的对应，channel 用 v3，start 传 true，一次调 opentv_film_build 建完开拍」）。<b>小提示</b>：对话里提到本机 <code>.json</code> 文件路径时，消息开头别用「请用/帮我用/把/导入」等被画布台当成「往对话里导入媒体附件」的词（json 不在媒体白名单会被拦），用「执行分镜成片任务，storyboardPath 传 …」即可顺利交给工具读取。</div>
+      <div class="row"><span class="lab">渠道搭配</span>同一条分镜里：<b>Singularity V3</b> 负责机甲变身、动作戏、光效质感段（本例两段均 V3，动作干脆、甲片与大剑细节还原）；需要近景文戏稳脸的段落可在弹窗或预设里单独指定 <code>official</code> 渠道；FreeVideo 渠道留给想进 FreeVideo 作品库查看的片段。</div>
+      <div class="row"><span class="lab">管家启动项</span>顺手根治了脚本管家里「ComfyUI 出图/视频工作台」的启动配置：去掉会让 ComfyUI 自弹浏览器标签的 <code>--auto-launch</code>，<code>window</code> 由 <code>console</code> 改为 <code>hidden</code>（<code>CREATE_NO_WINDOW</code> 无窗口静默启动，根治控制台 QuickEdit 假死导致进程 8 分钟只跑 9 秒 CPU、日志 0 字节的问题），<code>startup_note</code> 同步更新。本次已在跑的 ComfyUI 也是按无窗口、日志重定向方式拉起。</div>
     </div>
   </section>
 
@@ -1188,7 +1250,7 @@
       <li><b>2026-12-26 22:45 已跑通并成片</b>：「双机甲大战（20秒）」一句话 → 自己挑 <code>dual-mech-duel</code> 预设、自己建 <code>canvas-7-3d47</code>、四段一次过、拼成 20.69 秒 / 9.22 MB 成片，详见「三·补十六」。同轮修掉三处：建画布后不再冻结（重绑定）、起跑画布以本轮新建的优先（防跑老片）、模型被显存让位时由服务端自己汇报（不再出现「未收到最终总结」）。</li>
       <li>下一步可选（等你有空定）：① 编排大脑是否切云端渠道——本地 35B 出片时约 4 token/秒，且起跑后会被让位，长轮次仍慢；② 20 秒快片与 61 秒长片的取舍规则（快验证用 20 秒四段，要连续背景走 8 段长片）；③ 是否把「雨夜天台」写死进每段提示词，让背景更连续。</li>
       <li><b>2026-12-27 11:05 已加总入口</b>：单页总览顶部新增「〇、服务入口台」12 个按钮（画布台 / 内容生产总台 / FreeVideo / ComfyUI / dsh / Free Claude Code / 管家 / 参考图库 / 换脸 / 镜头分析 / 漫剧 / 股票助手），点一下由管家先探活：在跑就刷新原标签，没跑就拉起再开；页面每 10 秒自己标绿。另加开机项「OpenTV总览」，重启后总览自己回来（复用标签不叠开）。
-      <li><b>2026-12-27 10:40 已装好</b>：shuohao-skills 七个短剧技能（<code>D:\AI\shuohao-skills</code>，junction 挂进本机技能目录），七个自测全绿、样例 18 门通过并导出 H3 投产包，详见「三·补十七」。<b>待定</b>：是否做「storyboard.json → 画布台成片预设」的转换器，把分镜直接变成可出片的预设。</li>
+      <li><b>2026-12-27 已装好并接上画布台</b>：shuohao-skills 七个短剧技能（<code>D:\AI\shuohao-skills</code>，junction 挂进本机技能目录），七个自测全绿、样例 18 门通过并导出 H3 投产包，详见「三·补十七」。「storyboard.json → 画布台出片」桥接已落地：支持 HTTP 预览/建画布、对话栏一句话建图开拍、画布底部「从分镜出片」弹窗，已实测真出片并拼接成片，详见「三·补十九」。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
 
 
