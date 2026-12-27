@@ -18,6 +18,15 @@ const LENS_BY_SIZE: Record<string, string> = {
 
 interface FlowRaw { speaker?: unknown; text?: unknown; action?: unknown; line?: unknown; delivery?: unknown }
 
+function clipEnglishWords(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean.replace(/[,.;:\s]+$/, '');
+  const cut = clean.slice(0, max + 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const base = lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut.slice(0, max);
+  return base.replace(/[,.;:\s-]+$/, '');
+}
+
 export function buildScriptFromSeedAndFlow(scriptSeed: Dict, flowFrag: Dict, opts: { outline: Dict; art: Dict }): Dict {
   const artScenes = nonEmptyArr(opts.art.scenes) as Dict[];
   const artProps = nonEmptyArr(opts.art.props) as Dict[];
@@ -399,8 +408,8 @@ export function buildStoryboardFromCuts(
   const charMeta = new Map(outlineChars.map((c, i) => {
     const id = asStr(c.id);
     const cc = castChars.find((x) => asStr(x.id) === id) || {};
-    const en = englishOnly(cc.image && (cc.image as Dict).prompt, [], 'a character in distinctive dark costume with strong silhouette').slice(0, 150);
-    const voice = englishOnly(cc.voice && (cc.voice as Dict).prompt, [], 'low clear restrained voice').slice(0, 90);
+    const en = clipEnglishWords(englishOnly(cc.image && (cc.image as Dict).prompt, [], 'a character in distinctive dark costume with strong silhouette'), 150);
+    const voice = clipEnglishWords(englishOnly(cc.voice && (cc.voice as Dict).prompt, [], 'low clear restrained voice'), 90);
     return [id, {
       id,
       name: asStr(c.name),
@@ -416,7 +425,7 @@ export function buildStoryboardFromCuts(
     const ap = artProps.find((x) => asStr(x.id) === id) || {};
     const scale = asStr(ap.scale, ZH["sb15"]);
     const scaleEn = PROP_SCALES[scale] || 'handheld scale';
-    const promptEn = englishOnly(ap.image && (ap.image as Dict).prompt, bannedClean, `compact metallic object at ${scaleEn}`).replace(/isolated on a pure white background/gi, '').slice(0, 130);
+    const promptEn = clipEnglishWords(englishOnly(ap.image && (ap.image as Dict).prompt, bannedClean, `compact metallic object at ${scaleEn}`).replace(/isolated on a pure white background/gi, ''), 130);
     return [id, { id, name: asStr(p.name), descEn: `${promptEn} at ${scaleEn}` }];
   }));
 
@@ -427,7 +436,7 @@ export function buildStoryboardFromCuts(
     const scArt = artScenes.find((a) => asStr(a.id) === asStr(sc.sceneId)) || artScenes[0] || {};
     const sceneName = asStr(scArt.name, ZH["sb14"]);
     const lightState = asStr(sc.lighting, ZH["sb13"]);
-    const scPromptEn = englishOnly(scArt.image && (scArt.image as Dict).prompt, bannedClean, 'rain-soaked rooftop at night with neon reflections').replace(/,?\s*empty scene with no people/gi, '').slice(0, 135);
+    const scPromptEn = clipEnglishWords(englishOnly(scArt.image && (scArt.image as Dict).prompt, bannedClean, 'rain-soaked rooftop at night with neon reflections').replace(/,?\s*empty scene with no people/gi, ''), 135);
 
     const cutCharIds: string[] = [];
     const cutPropIds: string[] = [];
