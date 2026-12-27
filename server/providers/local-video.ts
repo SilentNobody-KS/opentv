@@ -894,7 +894,6 @@ async function runComfyPromptAndDownload(opts: {
   apiKey?: string;
   workflow: Record<string, unknown>;
   preferImages?: boolean;
-  timeoutMs?: number;
   signal?: AbortSignal;
   onProgress?: (status: string) => void | Promise<void>;
 }): Promise<LocalGenerationResult> {
@@ -927,7 +926,7 @@ async function runComfyPromptAndDownload(opts: {
 
   await opts.onProgress?.(`Queued local job ${promptId}...`);
 
-  const deadline = Date.now() + (opts.timeoutMs ?? 45 * 60_000);
+  const deadline = Date.now() + 45 * 60_000;
   let pollDelayMs = 150;
   let completedEntry: Record<string, unknown> | null = null;
 
