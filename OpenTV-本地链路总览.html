@@ -46,6 +46,16 @@
   .trace .row{font-size:12.5px;padding:6px 0;border-bottom:1px dashed var(--line)}
   .trace .row:last-child{border-bottom:none}
   .trace .lab{color:var(--warn);margin-right:6px}
+  .portGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:12px}
+  .portCard{background:var(--bg3);border:1px solid var(--line);border-radius:12px;padding:12px 13px;display:flex;flex-direction:column;gap:6px}
+  .portCard .pc-top{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--fg,#e6edf3)}
+  .portCard .pc-sub{font-size:11.5px;color:var(--muted)}
+  .portCard .dot{width:8px;height:8px;border-radius:50%;background:#8b949e;flex:none;box-shadow:0 0 0 2px rgba(139,148,158,.15)}
+  .portCard.up .dot{background:#3fb950;box-shadow:0 0 0 2px rgba(63,185,80,.18)}
+  .portCard button{margin-top:4px;align-self:flex-start;background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:5px 13px;font-size:12px;cursor:pointer}
+  .portCard button:hover{border-color:var(--accent,#58a6ff);color:var(--accent,#58a6ff)}
+  .portCard button:disabled{opacity:.55;cursor:default}
+  .portTips{margin-top:10px;font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -54,11 +64,41 @@
     <h1>OpenTV 本地模型链路总览</h1>
     <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
-      <span class="chip">更新时间：2026-12-25</span>
+      <span class="chip">更新时间：2026-12-27</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
       <span class="chip">作品目录：D:\OpenTVProjects</span>
     </div>
   </header>
+
+  <section id="ports">
+    <h2>〇、服务入口台（页面打不开就点这里：没跑会自动拉起，再切到原标签）</h2>
+    <div class="note" style="margin-top:0">
+      <b>为什么要有这一块</b>：重启后某些页面（比如出图工作台、内容生产总台）不一定自己起来，浏览器那个旧标签就会显示「127.0.0.1 拒绝了我们的连接」。<b>不用再去翻桌面图标或手敲地址</b>——在本页点对应按钮，由脚本管家先探活：已经在跑就直接刷新原标签；没在跑就先拉起，等端口就绪再用同一个标签打开。
+      <div class="row" style="padding-top:8px"><span class="lab">·</span>本页是纯本地文件，永远打得开，可以当重启后第一个打开的总入口。</div>
+      <div class="row"><span class="lab">·</span>管家没开时按钮会提示「管家没开」——双击桌面「脚本总管」即可，管家已挂开机启动。</div>
+      <div class="row"><span class="lab">·</span>状态点每 10 秒自动刷新：<b style="color:#3fb950">● 在跑</b> / <b style="color:#8b949e">● 没起</b>。拉起大模型、出图引擎这类吃显存的，尽量一次只开一个。</div>
+    </div>
+    <div id="portGrid" class="portGrid">
+      <div class="portCard" data-id="opentv"><div class="pc-top"><span class="dot"></span><b>短剧画布台</b></div><div class="pc-sub">编排 / 分镜 / 一键出片 · 41730</div><button onclick="openPort('opentv',this)">打开</button></div>
+      <div class="portCard" data-id="content_workbench"><div class="pc-top"><span class="dot"></span><b>内容生产总台</b></div><div class="pc-sub">广告 / 舞蹈 / 漫剧三线 · 8990</div><button onclick="openPort('content_workbench',this)">打开</button></div>
+      <div class="portCard" data-id="ui_freevideo"><div class="pc-top"><span class="dot"></span><b>FreeVideo 页面</b></div><div class="pc-sub">AI 全自动 / 作品 · 8189</div><button onclick="openPort('ui_freevideo',this)">打开</button></div>
+      <div class="portCard" data-id="comfyui"><div class="pc-top"><span class="dot"></span><b>ComfyUI 出图工作台</b></div><div class="pc-sub">H3 视频 / 换脸 / 合成 · 8188</div><button onclick="openPort('comfyui',this)">打开</button></div>
+      <div class="portCard" data-id="uf7479547"><div class="pc-top"><span class="dot"></span><b>DeepSeek Harness</b></div><div class="pc-sub">dsh 网页端 · 3080</div><button onclick="openPort('uf7479547',this)">打开</button></div>
+      <div class="portCard" data-id="ui_fcc"><div class="pc-top"><span class="dot"></span><b>Free Claude Code 控制台</b></div><div class="pc-sub">渠道 / 会话记录 · 8082</div><button onclick="openPort('ui_fcc',this)">打开</button></div>
+      <div class="portCard" data-url="http://127.0.0.1:8960"><div class="pc-top"><span class="dot"></span><b>脚本管家</b></div><div class="pc-sub">所有脚本与服务 · 8960</div><button onclick="openUrl(this,'http://127.0.0.1:8960')">打开</button></div>
+      <div class="portCard" data-id="composev2"><div class="pc-top"><span class="dot"></span><b>新版参考图库合成台</b></div><div class="pc-sub">挑姿势套角色批量出图 · 5173</div><button onclick="openPort('composev2',this)">打开</button></div>
+      <div class="portCard" data-id="facefusion"><div class="pc-top"><span class="dot"></span><b>FaceFusion 换脸</b></div><div class="pc-sub">图片 / 视频换脸 · 7860</div><button onclick="openPort('facefusion',this)">打开</button></div>
+      <div class="portCard" data-id="vidanalyze"><div class="pc-top"><span class="dot"></span><b>视频镜头语言分析</b></div><div class="pc-sub">拆镜头 / 运镜节奏 · 8081</div><button onclick="openPort('vidanalyze',this)">打开</button></div>
+      <div class="portCard" data-id="icserver"><div class="pc-top"><span class="dot"></span><b>漫剧服务器</b></div><div class="pc-sub">148 分镜编排 · 4600</div><button onclick="openPort('icserver',this)">打开</button></div>
+      <div class="portCard" data-id="ui_alphabot"><div class="pc-top"><span class="dot"></span><b>股票助手</b></div><div class="pc-sub">复盘六指标 / SOP · 3000</div><button onclick="openPort('ui_alphabot',this)">打开</button></div>
+    </div>
+    <div id="portTips" class="portTips">正在读管家状态…</div>
+    <div class="note">
+      <b>这一块坏了怎么办（自查两步）</b>
+      <div class="row" style="padding-top:8px"><span class="lab">①</span>提示「管家没开」→ 双击桌面「脚本总管.bat」（它已挂开机启动项，正常开机就在跑）。</div>
+      <div class="row"><span class="lab">②</span>提示「已开始拉起，但 N 秒内没就绪」→ 说明服务自己在报错（常见：显存被另一个引擎占着、模型还在加载）。这时去脚本管家页面看那个条目的控制台窗口，或在管家里点「停止」再「启动」。</div>
+    </div>
+  </section>
 
   <section>
     <h2>一、本地链路现状（实测）</h2>
@@ -1108,6 +1148,7 @@
       <li><b>2026-12-26 20:40 已改完</b>：① 成片请求里「先建空画布」由工具层硬拒（已单测，普通轮次不受影响）；② Free Claude Code 不再连环开网页，根因是本地模型地址对齐守护拿进程表假端口反复重启它（今日 37 次启动 → 37 个标签），现改为只认探测通过的端口 + 控制台热改 + 每小时最多重启 2 次 + 关闭自动开页，详见「三·补十五」。</li>
       <li><b>2026-12-26 22:45 已跑通并成片</b>：「双机甲大战（20秒）」一句话 → 自己挑 <code>dual-mech-duel</code> 预设、自己建 <code>canvas-7-3d47</code>、四段一次过、拼成 20.69 秒 / 9.22 MB 成片，详见「三·补十六」。同轮修掉三处：建画布后不再冻结（重绑定）、起跑画布以本轮新建的优先（防跑老片）、模型被显存让位时由服务端自己汇报（不再出现「未收到最终总结」）。</li>
       <li>下一步可选（等你有空定）：① 编排大脑是否切云端渠道——本地 35B 出片时约 4 token/秒，且起跑后会被让位，长轮次仍慢；② 20 秒快片与 61 秒长片的取舍规则（快验证用 20 秒四段，要连续背景走 8 段长片）；③ 是否把「雨夜天台」写死进每段提示词，让背景更连续。</li>
+      <li><b>2026-12-27 11:05 已加总入口</b>：单页总览顶部新增「〇、服务入口台」12 个按钮（画布台 / 内容生产总台 / FreeVideo / ComfyUI / dsh / Free Claude Code / 管家 / 参考图库 / 换脸 / 镜头分析 / 漫剧 / 股票助手），点一下由管家先探活：在跑就刷新原标签，没跑就拉起再开；页面每 10 秒自己标绿。另加开机项「OpenTV总览」，重启后总览自己回来（复用标签不叠开）。
       <li><b>2026-12-27 10:40 已装好</b>：shuohao-skills 七个短剧技能（<code>D:\AI\shuohao-skills</code>，junction 挂进本机技能目录），七个自测全绿、样例 18 门通过并导出 H3 投产包，详见「三·补十七」。<b>待定</b>：是否做「storyboard.json → 画布台成片预设」的转换器，把分镜直接变成可出片的预设。</li>
       <li>dsh headless 凭据链路已闭环：本地凭据库被 headless 重新启用，最小任务实测 EXIT=0、Key 有效；无需在 OpenTV 环境另设 <code>DEEPSEEK_API_KEY</code>。</li>
 
@@ -1121,5 +1162,60 @@
 
   <footer>本页为本地静态 HTML，暗色主题，无外部脚本依赖；双击即可在默认浏览器（Chrome）打开。</footer>
 </div>
+<script>
+// 服务入口台：先问脚本管家（127.0.0.1:8960）这个服务在不在跑，在跑就刷新原标签，没跑就先拉起。
+var BUTLER = 'http://127.0.0.1:8960';
+function portToast(msg) {
+  var el = document.getElementById('portTips');
+  if (el) el.textContent = msg;
+}
+function openPort(id, btn) {
+  var old = btn.textContent;
+  btn.disabled = true; btn.textContent = '处理中…';
+  portToast('正在问脚本管家：' + id + ' …');
+  fetch(BUTLER + '/api/open?id=' + encodeURIComponent(id), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      portToast((d && d.message) || '已交给管家处理');
+      if (!d || d.ok === false) { btn.disabled = false; btn.textContent = old; return; }
+      btn.textContent = d.running ? '已刷新' : '拉起中';
+      setTimeout(function () { btn.disabled = false; btn.textContent = old; refreshPorts(); }, 4000);
+    })
+    .catch(function () {
+      portToast('管家没开：双击桌面「脚本总管.bat」把它拉起来，再点一次。');
+      btn.disabled = false; btn.textContent = old;
+    });
+}
+function openUrl(btn, url) {
+  var old = btn.textContent;
+  btn.disabled = true; btn.textContent = '处理中…';
+  fetch(BUTLER + '/api/open?url=' + encodeURIComponent(url), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { portToast((d && d.message) || '已交给管家'); setTimeout(function () { btn.disabled = false; btn.textContent = old; }, 1500); })
+    .catch(function () { portToast('管家没开：双击桌面「脚本总管.bat」再点。'); btn.disabled = false; btn.textContent = old; });
+}
+function refreshPorts() {
+  var cards = document.querySelectorAll('#portGrid .portCard');
+  fetch(BUTLER + '/api/status', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var byId = {};
+      (d.services || []).forEach(function (s) { byId[s.id] = s; });
+      cards.forEach(function (c) {
+        var s = byId[c.getAttribute('data-id')];
+        c.classList.toggle('up', !!(s && s.running));
+        var b = c.querySelector('button');
+        if (s && s.starting) b.textContent = '启动中…';
+        else if (b.textContent === '启动中…') b.textContent = '打开';
+      });
+      var up = (d.services || []).filter(function (s) { return s.running; }).length;
+      portToast('管家在线 · 已登记 ' + (d.services || []).length + ' 项，其中 ' + up + ' 项在跑 · ' + new Date().toLocaleTimeString());
+    })
+    .catch(function () { portToast('管家没开（127.0.0.1:8960 无响应）——双击桌面「脚本总管.bat」'); });
+}
+refreshPorts();
+setInterval(refreshPorts, 10000);
+</script>
 </body>
 </html>
+
