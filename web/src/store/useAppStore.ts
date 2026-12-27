@@ -205,7 +205,7 @@ export type ModalState =
   | { kind: 'export'; tab?: ExportModalTab }
   | { kind: 'shortcuts' }
   | { kind: 'help' }
-  | { kind: 'link-folder' }
+  | { kind: 'link-folder' } | { kind: 'storyboard-film' }
   | { kind: 'missing-assets'; items: MissingArchiveAsset[] }
   | { kind: 'sculta-3d'; initialAssetPath?: string }
   | { kind: 'director-3d'; nodeId: string }

@@ -717,10 +717,9 @@ async function buildComfyVideoWorkflow(opts: {
       STEPS: opts.steps ?? 25,
       FIRST_FRAME: opts.firstFrameName || '',
       LAST_FRAME: opts.lastFrameName || '',
-      REF_IMAGE_1: opts.refImageNames[0] || '',
-      REF_IMAGE_2: opts.refImageNames[1] || '',
-      REF_IMAGE_3: opts.refImageNames[2] || '',
-      REF_IMAGE_4: opts.refImageNames[3] || '',
+      REF_IMAGE_1: opts.refImageNames[0] || '', REF_IMAGE_2: opts.refImageNames[1] || '', REF_IMAGE_3: opts.refImageNames[2] || '',
+      REF_IMAGE_4: opts.refImageNames[3] || '', REF_IMAGE_5: opts.refImageNames[4] || '', REF_IMAGE_6: opts.refImageNames[5] || '',
+      REF_IMAGE_7: opts.refImageNames[6] || '', REF_IMAGE_8: opts.refImageNames[7] || '', REF_IMAGE_9: opts.refImageNames[8] || '',
     },
     opts.templatePath,
   );

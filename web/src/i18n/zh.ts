@@ -7,6 +7,7 @@ import { zhEditorSave } from './editor-save.ts';
 import { zhExportTask } from './export-task.ts';
 import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
+import { storyboardFilmZh } from './storyboard-film.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const zh = {
   review: { captions: '字幕', version: '版本', download: '下载' },
@@ -788,4 +789,5 @@ export const zh = {
     },
   },
   voiceCompanion: voiceCompanionZh, openskydive: openskydiveZh, telemetry: zhTelemetry,
+  storyboardFilm: storyboardFilmZh,
 } as const;

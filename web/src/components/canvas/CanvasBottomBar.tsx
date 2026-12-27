@@ -7,6 +7,7 @@ import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiCursorLine from 'open-design-ui/icons/cursor-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
 import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
+import RiFilmAiLine from 'open-design-ui/icons/film-ai-line';
 import RiFlowChart from 'open-design-ui/icons/flow-chart';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiHand from 'open-design-ui/icons/hand';
@@ -61,6 +62,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   const minimapVisible = useAppStore((s) => s.minimapVisible);
   const toggleMinimap = useAppStore((s) => s.toggleMinimap);
   const runWorkflow = useAppStore((s) => s.runWorkflow);
+  const openModal = useAppStore((s) => s.openModal);
   const { directorBranches } = useCanvasInteraction();
   const [runMenuOpen, setRunMenuOpen] = useState(false);
 
@@ -325,6 +327,19 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           onAutoLayout();
         }}
       />
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        icon={<RiFilmAiLine size={14} aria-hidden="true" />}
+        title={t.storyboardFilm.openBtnHint}
+        aria-label={t.storyboardFilm.openBtn}
+        data-testid="storyboard-film-import-btn"
+        onClick={() => openModal('storyboard-film')}
+      >
+        <span className="otv-bar-run-label">{t.storyboardFilm.openBtn}</span>
+      </Button>
 
       <span className="otv-canvas-bottom-bar-sep" aria-hidden="true" />
 

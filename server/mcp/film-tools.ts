@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { buildFilmCanvasFromPreset } from '../film/build.ts';
+import { buildFilmCanvasFromStoryboard } from '../film/storyboard.ts';
 import { listFilmPresets } from '../film/plan.ts';
 import { getFilmRunner } from '../film/runner.ts';
 import type { AspectRatio } from '../../shared/types.ts';
@@ -29,6 +30,28 @@ function rememberCurrent(deps: McpDeps, projectId: string, canvasId: string) {
   if (!deps.state) deps.state = {};
   deps.state.currentProjectId = projectId;
   deps.state.currentCanvasId = canvasId;
+}
+
+async function startFilmRun(
+  deps: McpDeps, projectId: string, canvasId: string,
+  opts: { retries?: number; presetId?: string } = {},
+) {
+  const runner = runnerFor(deps);
+  const run = await runner.start({
+    projectId,
+    canvasId,
+    retries: opts.retries ?? 1,
+    canAccessProject: (id: string) => id === projectId,
+    ...(opts.presetId ? { presetId: opts.presetId } : {}),
+  });
+  if (deps.turn) {
+    deps.turn.filmStarted = {
+      canvasId,
+      runId: String((run as { id?: string }).id ?? ''),
+      shots: Array.isArray((run as { shots?: unknown[] }).shots) ? (run as { shots: unknown[] }).shots.length : 0,
+    };
+  }
+  return run;
 }
 
 // Canvas built by the last opentv_film_build, per project. The adapter injects the
@@ -99,23 +122,93 @@ export function createFilmMcpTools(): McpToolDefinition[] {
     },
     {
       name: 'opentv_film_build',
-      title: 'Build a film canvas from a preset',
+      title: 'Build a film canvas from a preset or storyboard JSON',
       description:
-        'Create a canvas from a film preset: one reference image node per supplied asset, one idle video node per shot wired to the right references, and a stitcher wired in shot order. Nothing is generated here, so it costs nothing. Pass assets as a map of preset reference key to project asset relativePath (see opentv_list_assets).',
+        'Build a multi-shot film canvas with reference images, per-shot video nodes and an in-order stitcher, without hand-wiring nodes. Mode A (preset): pass presetId and assets (reference key -> project asset path or fragment like "ref1"). Mode B (shuohao storyboard.json): pass storyboardPath (or inline storyboard object) instead of presetId, plus optional scriptPath/outlinePath/artPath (auto-detected next to storyboardPath when omitted), imagesDir (folder of <label>-sheet.png or character-refs folders to auto-import), assets mapping subject id (C01/S02/P01) -> project asset fragment, channel ("v3" default action, "official" steady faces, "freevideo"), and allowMissingRefs (default true: segments missing refs run as text-to-video with a warning). Pass start: true to build AND immediately start the background render in one call (never call opentv_film_start after start: true).',
       inputShape: {
         projectId: z.string().min(1).optional(),
-        presetId: z.string().min(1).describe('Preset id from opentv_film_presets, e.g. henshin-duel.'),
-        assets: z.record(z.string(), z.string()).describe('Reference key -> project asset relativePath.'),
-        name: z.string().min(1).max(80).optional(),
+        presetId: z.string().min(1).optional().describe('Preset id from opentv_film_presets (omit when passing a storyboard).'),
+        storyboardPath: z.string().min(1).optional().describe('Local path to a shuohao storyboard.json file.'),
+        storyboard: z.record(z.string(), z.unknown()).optional().describe('Inline shuohao storyboard JSON object (alternative to storyboardPath).'),
+        scriptPath: z.string().min(1).optional(),
+        script: z.record(z.string(), z.unknown()).optional(),
+        outlinePath: z.string().min(1).optional(),
+        outline: z.record(z.string(), z.unknown()).optional(),
+        artPath: z.string().min(1).optional(),
+        art: z.record(z.string(), z.unknown()).optional(),
+        imagesDir: z.string().min(1).optional().describe('Optional directory of reference sheet PNGs to auto-import and match by subject name.'),
+        style: z.string().max(600).optional().describe('One English style sentence inserted after detailed_description:.'),
+        channel: z.enum(['v3', 'official', 'freevideo']).optional(),
+        segmentIds: z.array(z.string().min(1)).max(40).optional(),
+        startSegment: z.number().int().min(0).optional(),
+        maxSegments: z.number().int().min(1).max(40).optional(),
+        allowMissingRefs: z.boolean().optional(),
+        start: z.boolean().optional().describe('When true, start the background film run immediately after building the canvas.'),
+        retries: z.number().int().min(0).max(3).optional(),
+        validatorScriptPath: z.string().min(1).optional().describe('Optional path to shuohao novel-storyboard.mjs to run its 18-gate validation before building.'),
+        assets: z.record(z.string(), z.string()).optional().describe('Reference/subject key -> project asset relativePath or unique fragment (e.g. ref1).'),
+        name: z.string().min(1).max(120).optional(),
         aspectRatio: ASPECT_RATIO_SCHEMA.optional(),
         resolution: z.string().min(1).optional(),
       },
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
         const assets = (args.assets ?? {}) as Record<string, string>;
+        const hasStoryboard = args.storyboard !== undefined || (typeof args.storyboardPath === 'string' && args.storyboardPath.trim().length > 0);
+        const startNow = args.start === true;
+        const retries = (args.retries as number | undefined) ?? 1;
+
+        if (hasStoryboard) {
+          const result = await buildFilmCanvasFromStoryboard(deps.projectStore, projectId, {
+            ...(args.storyboardPath ? { storyboardPath: String(args.storyboardPath) } : {}),
+            ...(args.storyboard ? { storyboard: args.storyboard } : {}),
+            ...(args.scriptPath ? { scriptPath: String(args.scriptPath) } : {}),
+            ...(args.script ? { script: args.script } : {}),
+            ...(args.outlinePath ? { outlinePath: String(args.outlinePath) } : {}),
+            ...(args.outline ? { outline: args.outline } : {}),
+            ...(args.artPath ? { artPath: String(args.artPath) } : {}),
+            ...(args.art ? { art: args.art } : {}),
+            ...(args.imagesDir ? { imagesDir: String(args.imagesDir) } : {}),
+            ...(args.style ? { style: String(args.style) } : {}),
+            ...(args.channel ? { channel: args.channel as 'v3' | 'official' | 'freevideo' } : {}),
+            ...(args.segmentIds ? { segmentIds: args.segmentIds as string[] } : {}),
+            ...(args.startSegment !== undefined ? { startSegment: Number(args.startSegment) } : {}),
+            ...(args.maxSegments !== undefined ? { maxSegments: Number(args.maxSegments) } : {}),
+            ...(args.validatorScriptPath ? { validatorScriptPath: String(args.validatorScriptPath) } : {}),
+            ...(typeof args.name === 'string' && args.name.trim() ? { name: args.name.trim() } : {}),
+            ...(typeof args.resolution === 'string' && args.resolution.trim() ? { resolution: args.resolution.trim() } : {}),
+            assets,
+            allowMissingRefs: args.allowMissingRefs === undefined ? true : Boolean(args.allowMissingRefs),
+          });
+          rememberCurrent(deps, projectId, result.canvas.id);
+          builtFilmCanvas.set(projectId, result.canvas.id);
+          const run = startNow ? await startFilmRun(deps, projectId, result.canvas.id, { retries }) : null;
+          return {
+            canvasId: result.canvas.id,
+            canvasRevision: result.canvas.revision,
+            name: result.canvas.name,
+            shotCount: result.shotCount,
+            totalDurationSec: result.totalDurationSec,
+            segments: result.preset.shots.map(s => ({ id: s.id, label: s.label, mode: s.mode, durationSec: s.durationSec, refKeys: s.refKeys })),
+            assetMap: result.assetMap,
+            missingSubjects: result.missingSubjects,
+            fallbackSegments: result.fallbackSegments,
+            warnings: result.warnings,
+            ...(result.gate ? { gate: result.gate } : {}),
+            ...(run ? { run, runStarted: true } : {}),
+            next: run
+              ? `Run already started in the background on canvas ${result.canvas.id}. Do NOT call opentv_film_start again. Report the canvas id, segment count and missing/fallback notes to the user now; video rendering continues in the background and auto-stitches when all shots finish.`
+              : 'Call opentv_film_start with this canvasId to generate every shot and stitch the film.',
+            activeRun: await runnerFor(deps).activeRun(projectId, result.canvas.id),
+          };
+        }
+
+        if (!args.presetId || typeof args.presetId !== 'string' || !args.presetId.trim()) {
+          throw new Error('opentv_film_build needs either presetId (from opentv_film_presets) or storyboardPath / storyboard.');
+        }
         const result = await buildFilmCanvasFromPreset(deps.projectStore, {
           projectId,
-          presetId: String(args.presetId),
+          presetId: args.presetId,
           assets,
           ...(typeof args.name === 'string' && args.name.trim() ? { name: args.name.trim() } : {}),
           ...(args.aspectRatio ? { aspectRatio: args.aspectRatio as AspectRatio } : {}),
@@ -123,7 +216,7 @@ export function createFilmMcpTools(): McpToolDefinition[] {
         });
         rememberCurrent(deps, projectId, result.canvas.id);
         builtFilmCanvas.set(projectId, result.canvas.id);
-        const runner = runnerFor(deps);
+        const run = startNow ? await startFilmRun(deps, projectId, result.canvas.id, { retries, presetId: args.presetId }) : null;
         return {
           canvasId: result.canvas.id,
           canvasRevision: result.canvas.revision,
@@ -131,8 +224,11 @@ export function createFilmMcpTools(): McpToolDefinition[] {
           shotCount: result.shotCount,
           totalDurationSec: result.summary.totalDurationSec,
           shots: result.summary.shots,
-          next: 'Call opentv_film_start with this canvasId to generate every shot and stitch the film.',
-          activeRun: await runner.activeRun(projectId, result.canvas.id),
+          ...(run ? { run, runStarted: true } : {}),
+          next: run
+            ? `Run already started in the background on canvas ${result.canvas.id}. Do NOT call opentv_film_start again; report that rendering has started.`
+            : 'Call opentv_film_start with this canvasId to generate every shot and stitch the film.',
+          activeRun: await runnerFor(deps).activeRun(projectId, result.canvas.id),
         };
       },
     },
@@ -150,21 +246,10 @@ export function createFilmMcpTools(): McpToolDefinition[] {
       handler: async (args, deps) => {
         const projectId = scopedProjectId(deps, args.projectId as string | undefined);
         const canvasId = await filmCanvasId(deps, projectId, args.canvasId as string | undefined, runnerFor(deps));
-        const runner = runnerFor(deps);
-        const run = await runner.start({
-          projectId,
-          canvasId,
+        const run = await startFilmRun(deps, projectId, canvasId, {
           retries: (args.retries as number | undefined) ?? 1,
-          canAccessProject: (id: string) => id === projectId,
           ...(typeof args.presetId === 'string' && args.presetId.trim() ? { presetId: args.presetId.trim() } : {}),
         });
-        if (deps.turn) {
-          deps.turn.filmStarted = {
-            canvasId,
-            runId: String((run as { id?: string }).id ?? ''),
-            shots: Array.isArray((run as { shots?: unknown[] }).shots) ? (run as { shots: unknown[] }).shots.length : 0,
-          };
-        }
         return {
           canvasId,
           run,

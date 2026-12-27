@@ -352,13 +352,15 @@ export class TurnGuard {
         throw new CanvasRevisionConflictError(String(args.expectedRevision), b.revision);
       }
       const result = await run();
-      const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument };
+      const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument; runStarted?: boolean };
       if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build') {
         const created = output.canvasId ?? output.canvas?.id;
         if (name === 'film_build') {
           // The film pipeline owns the canvas it just built: build, run, poll, cancel.
           this.createdThisTurn = created;
-          this.canvasGuidance = `The film canvas ${created ?? ''} is ready. Call opentv_film_start (canvasId optional, it defaults to this canvas) to generate every shot and stitch, then poll opentv_film_status.`;
+          this.canvasGuidance = output.runStarted === true
+            ? `The film canvas ${created ?? ''} is built and its render run is ALREADY running in the background. Do NOT call opentv_film_start again. Give the user a brief summary now (canvas id, segment count, any fallback/missing refs).`
+            : `The film canvas ${created ?? ''} is ready. Call opentv_film_start (canvasId optional, it defaults to this canvas) to generate every shot and stitch, then poll opentv_film_status.`;
           this.onReceipt?.({ kind: 'created', canvasId: created ?? '', name: output.name ?? created ?? '', revision: output.canvasRevision ?? '' });
           return { ...result, canvasGuidance: this.canvasGuidance };
         }

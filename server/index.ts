@@ -179,7 +179,7 @@ import { lazyInteractive, mountLazyInteractive } from './interactive/lazy.ts';
 import { HttpJobs, archiveDisposition, operationFailure, type JobLimits } from './workflows/http-jobs.ts';
 import { editorDimensions, editorRenderSettings } from './workflows/editor-render.ts';
 import { NodeValidationError, WorkflowExecutor } from './workflows/executor.ts';
-import { buildFilmCanvasFromPreset } from './film/build.ts';
+import { buildFilmCanvasFromPreset } from './film/build.ts'; import { registerStoryboardFilmRoutes } from './film/storyboard-http.ts';
 import { listFilmPresets } from './film/plan.ts';
 import { getFilmRunner } from './film/runner.ts';
 
@@ -1148,7 +1148,7 @@ export async function createServer(
     return c.json({ presets: await listFilmPresets() }, 200, { 'Cache-Control': 'no-store' });
   });
 
-  api.post('/projects/:id/films', async (c) => {
+  registerStoryboardFilmRoutes(api, { store, startRun: (projectId, canvasId, retries) => getFilmRunner({ store, executor }).start({ projectId, canvasId, retries }), onCanvasCreated: (projectId, canvas) => emitEvent({ type: 'canvas:updated', projectId, canvasId: canvas.id, payload: { canvas } }) }); api.post('/projects/:id/films', async (c) => {
     const projectId = c.req.param('id');
     const body = (await c.req.json()) as {
       presetId?: string;

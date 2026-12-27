@@ -31,6 +31,10 @@ const LinkFolderModal = lazyWithRetry(
   () => import('./LinkFolderModal').then((m) => ({ default: m.LinkFolderModal })),
   { name: 'LinkFolderModal' },
 );
+const StoryboardImportModal = lazyWithRetry(
+  () => import('./StoryboardImportModal').then((m) => ({ default: m.StoryboardImportModal })),
+  { name: 'StoryboardImportModal' },
+);
 const ScultaStudioModal = lazyWithRetry(
   () => import('./ScultaStudioModal').then((m) => ({ default: m.ScultaStudioModal })),
   { name: 'ScultaStudioModal' },
@@ -79,6 +83,7 @@ export function LazyModalHost() {
       {modal.kind === 'shortcuts' && <ShortcutsModal />}
       {modal.kind === 'help' && <HelpModal />}
       {modal.kind === 'link-folder' && <LinkFolderModal />}
+      {modal.kind === 'storyboard-film' && <StoryboardImportModal />}
       {modal.kind === 'sculta-3d' && (
         <ScultaStudioModal initialAssetPath={modal.initialAssetPath} />
       )}
