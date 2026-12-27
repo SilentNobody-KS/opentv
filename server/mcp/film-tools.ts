@@ -3,6 +3,7 @@ import { buildFilmCanvasFromPreset } from '../film/build.ts';
 import { buildFilmCanvasFromStoryboard } from '../film/storyboard.ts';
 import { listFilmPresets } from '../film/plan.ts';
 import { getFilmRunner } from '../film/runner.ts';
+import { createShuohaoMcpTools } from '../shuohao/mcp-tool.ts';
 import type { AspectRatio } from '../../shared/types.ts';
 import type { McpDeps, McpToolDefinition } from './tools.ts';
 
@@ -296,6 +297,13 @@ export function createFilmMcpTools(): McpToolDefinition[] {
         return { canvasId, run: run ?? null };
       },
     },
+    ...createShuohaoMcpTools({
+      startRun: async (deps, projectId, canvasId, retries) => ({ ...(await startFilmRun(deps, projectId, canvasId, { retries })) }),
+      onBuilt: (deps, projectId, canvasId) => {
+        rememberCurrent(deps, projectId, canvasId);
+        builtFilmCanvas.set(projectId, canvasId);
+      },
+    }),
   ];
 }
 
@@ -305,4 +313,6 @@ export const FILM_MCP_TOOL_CATEGORIES: Record<string, 'canvas' | 'execution'> = 
   opentv_film_start: 'execution',
   opentv_film_status: 'execution',
   opentv_film_cancel: 'execution',
+  opentv_shuohao_pipeline: 'canvas',
 };
+

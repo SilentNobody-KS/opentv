@@ -17,7 +17,7 @@ export const EXECUTION_TOOL_HINT = 'Registered execution tools in this session: 
   + 'Canvas edits (connect, disconnect, stage, prompt, model) never need approval, so do not stop to ask the user about them; only run, stitch and export reach the execution layer.';
 
 /** Short reminder injected in adapter (non-MCP) mode, where the long hint above is skipped. */
-export const FILM_TOOL_HINT = 'Multi-shot film requests have dedicated tools: `opentv_film_presets` (shot list per preset), `opentv_film_build` (preset id + reference-key to asset map, fragments like "ref1" are fine), `opentv_film_start` (background run, retries and stitching included), `opentv_film_status`, `opentv_film_cancel`. Start with presets and never open an old canvas to plan a film; do not read a truncated tool result back chunk by chunk.';
+export const FILM_TOOL_HINT = 'Multi-shot film requests have dedicated tools: for an original novel/story text or .txt file (especially when the user mentions shuohao novel writing), call `opentv_shuohao_pipeline` ONCE with novelPath/novelText and start:true (it runs all five official quality gates, builds the reference canvas and starts background rendering in one call); otherwise use `opentv_film_presets` (shot list per preset), `opentv_film_build` (preset id + reference-key to asset map, fragments like "ref1" are fine), `opentv_film_start`, `opentv_film_status`, `opentv_film_cancel`. Never open an old canvas or create a blank canvas to plan a film; do not read a truncated tool result back chunk by chunk.';
 
 /**
  * Decides whether a run only touches local, free engines. A turn that already runs in

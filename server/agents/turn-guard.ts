@@ -66,7 +66,7 @@ const executeTools = new Set([
   'render_3d_views', 'local_h3_status',
 ]);
 // The film pipeline builds a canvas and then keeps working on it inside one turn.
-const filmTools = new Set(['film_presets', 'film_build', 'film_start', 'film_status', 'film_cancel']);
+const filmTools = new Set(['film_presets', 'film_build', 'film_start', 'film_status', 'film_cancel', 'shuohao_pipeline']);
 
 function canvasChanges(before: CanvasDocument, after: CanvasDocument): AgentCanvasReceipt {
   const old = new Map(before.nodes.map(node => [node.id, node]));
@@ -353,9 +353,9 @@ export class TurnGuard {
       }
       const result = await run();
       const output = result as { canvasId?: string; canvasRevision?: string; name?: string; canvas?: CanvasDocument; runStarted?: boolean };
-      if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build') {
+      if (name === 'instantiate_template' || name === 'create_canvas' || name === 'film_build' || name === 'shuohao_pipeline') {
         const created = output.canvasId ?? output.canvas?.id;
-        if (name === 'film_build') {
+        if (name === 'film_build' || name === 'shuohao_pipeline') {
           // The film pipeline owns the canvas it just built: build, run, poll, cancel.
           this.createdThisTurn = created;
           this.canvasGuidance = output.runStarted === true
