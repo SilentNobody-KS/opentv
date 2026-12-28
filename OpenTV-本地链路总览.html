@@ -62,7 +62,7 @@
 <div class="wrap">
   <header>
     <h1>OpenTV 本地模型链路总览</h1>
-    <div class="sub">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
+    <div class="trace">短剧画布台 · 本地大模型 / 出图出片 / 显存互斥现状与待办</div>
     <div class="meta">
       <span class="chip">更新时间：2026-12-27</span>
       <span class="chip">工程目录：D:\项目\openTV</span>
@@ -75,6 +75,7 @@
     <div class="note" style="margin-top:0">
       <b>为什么要有这一块</b>：重启后某些页面（比如出图工作台、内容生产总台）不一定自己起来，浏览器那个旧标签就会显示「127.0.0.1 拒绝了我们的连接」。<b>不用再去翻桌面图标或手敲地址</b>——在本页点对应按钮，由脚本管家先探活：已经在跑就直接刷新原标签；没在跑就先拉起，等端口就绪再用同一个标签打开。
       <div class="row" style="padding-top:8px"><span class="lab">·</span>本页是纯本地文件，永远打得开，可以当重启后第一个打开的总入口。</div>
+      <div class="row"><span class="lab">·</span><b>与脚本管家同源、不冲突</b>：上面 12 个卡片全部按管家条目编号调脚本管家，跟管家网页里的「打开网页」共用同一份清单、同一套启动与标签复用代码，没有另写脚本。已在跑就复用刷新原标签，没在跑才拉起；两边同时点会自动合并，不会重复启动。正文里的脚本名只是文字说明，不是另一套按钮。</div>
       <div class="row"><span class="lab">·</span>管家没开时按钮会提示「管家没开」——双击桌面「脚本总管」即可，管家已挂开机启动。</div>
       <div class="row"><span class="lab">·</span>状态点每 10 秒自动刷新：<b style="color:#3fb950">● 在跑</b> / <b style="color:#8b949e">● 没起</b>。拉起大模型、出图引擎这类吃显存的，尽量一次只开一个。</div>
     </div>
@@ -451,7 +452,7 @@
       <h3 style="margin-top:12px">页面规矩（以后照这个用）</h3>
       <div class="row"><span class="lab">①</span><b>短剧画布台就一个地址</b>：右侧对话、画布、作品都在 <code>http://127.0.0.1:41730</code> 这一个标签里，刷新即可，不需要重开。</div>
       <div class="row"><span class="lab">②</span><b>本页就是文档总入口</b>：链路、配置、排查记录、待办都在这一页，改完直接刷新，不另起页面。</div>
-      <div class="row"><span class="lab">③</span><b>所有本地网页统一复用标签刷新（2026-12-26 补齐）</b>：共用脚本 <code>D:\脚本管家\tools\open-or-refresh-web.ps1</code> 用系统界面自动化在夸克等浏览器按网页标题找已有标签——有 1 个就置前并按 Ctrl+R 刷新、顺手把同页面的多余重复标签关掉，没有才新开。已接入脚本管家所有「打开网页/打开网页界面」按钮（去掉 target="_blank" 和裸 webbrowser.open）、<code>启动脚本管家.bat</code>（已修 GBK 编码并用你的 Python313 完整路径）、画布台 <code>scripts/open-ui-when-ready.ps1</code>、DeepSeek Harness 的 <code>open-dsh-web.ps1</code>。实测：FCC 管理页从 7 个重复标签清到 1 个，连点 3 次「打开网页」与连跑 2 次管家 bat 均保持 1 个标签、进程 1 份。</div>
+      <div class="row"><span class="lab">③</span><b>所有本地网页统一复用标签刷新（2026-12-26 补齐）</b>：共用脚本 <code>D:\脚本管家\tools\open-or-refresh-web.ps1</code> 用系统界面自动化在夸克等浏览器按网页标题找已有标签——有 1 个就置前并按 Ctrl+R 刷新、顺手把同页面的多余重复标签关掉，没有才新开。已接入脚本管家所有「打开网页/打开网页界面」按钮（去掉 target="_blank" 和裸 webbrowser.open）、<code>启动脚本管家.bat</code>（已修 GBK 编码并用你的 Python313 完整路径）、画布台 <code>scripts/open-ui-when-ready.ps1</code>、DeepSeek Harness 的 <code>open-dsh-web.ps1</code>。实测：FCC 管理页从 7 个重复标签清到 1 个，连点 3 次「打开网页」与连跑 2 次管家 bat 均保持 1 个标签、进程 1 份。<br><b>2026-12-28 单标签根治</b>：排查发现之前同时开了「本地链路总览」HTML 页与画布根首页两张页，根因有三：① 开机启动项同时挂了 <code>OpenTV总览.lnk</code>、<code>OpenTV短剧画布台.lnk</code>、<code>OpenTV画布台守护.lnk</code> 三个入口；② 共用复用脚本未识别当前默认浏览器 <b>ego</b>（进程名 ego）；③ <code>open-ui-when-ready.ps1</code> 存成无 BOM UTF-8，内含中文路径 <code>脚本管家</code> 被 Windows PowerShell 5.1 读成乱码导致 Test-Path 失败，退回 <code>Start-Process</code> 裸开新页。已修：开机自启只保留 <code>OpenTV画布台守护.lnk</code>（后台静默拉起服务、不自动开网页，多余两个快捷方式移入 <code>D:\脚本管家\tools\opentv-single-tab-backup-20261228\</code> 备份）；复用脚本加入 ego 并加全局互斥；open-ui 脚本改纯 ASCII 并加单次打开互斥；看门狗与管家守护脚本静默启动服务（设 OPENTV_NO_OPEN=1），手动启动画布台时复用已打开的 41730 项目画布标签原页刷新。实测并发连跑两次启动脚本，浏览器只保留原项目画布 1 个标签。</div>
       <div class="row"><span class="lab">③</span>后台服务全部走「脚本管家」一个入口看状态（已在跑的服务点启动只会提示“已在运行”，不会再开新窗）。</div>
     </div>
   </section>
@@ -1392,6 +1393,44 @@
   </section>
 
   <section>
+    <h2>三·补二十、恐怖重制《红衣替身：每晚复活一次》——「流程对、片子水」的五个真因与两条修法（2026-12-28 · 类型语法已入规范，重制版已成片 114.8 秒）</h2>
+    <div class="row"><span class="lab">症状</span>用户原话：短剧改编模块的流程看着挺专业，但出来的剧本太水，最终镜头也垃圾，一点都不贴合主线题材；恐怖片拍得像工厂生产流水线的氛围，死板、没感情、不生动、没感染力。</div>
+    <div class="row"><span class="lab">定位</span>问题不在流程链，而在<b>流程里缺了「类型」这一层</b>：拉片、拆解、分镜、出片都齐全，但从头到尾没有一处告诉模型「恐怖片该怎么给信息」。五条真因逐条核实如下。</div>
+
+    <div class="trace">
+      <div class="row"><span class="lab">真因 1</span><b>结构没给恐怖留时间。</b>《红衣替身》是 6 集 × 约 54 秒 = <b>每集 9 秒</b>。9 秒只够「一个镜头讲完一件事」，恐怖必需的延迟揭示、反应停顿、声音先行全部被挤掉，剩下的只能是信息播报。</div>
+      <div class="row"><span class="lab">真因 2</span><b>编剧 SOP 里没有类型语法。</b><code>skills/opentv-drama-adaptation/references/screenwriting-sop.md</code> 全文 1910 字节，内容是「台词口语化、别写摘要、按分镜核对片名」这类通用手艺，一句恐怖语法都没有。通用手艺只能保证不出错，不能保证像那个类型。</div>
+      <div class="row"><span class="lab">真因 3</span><b>分镜字段里没有声音与光。</b><code>shared/remake-types.ts</code> 的 shot 只有 visualPrompt / motionPrompt / dialogue / tensionScore / camera，没有光位光比、景别焦段递进、环境声与音效点、以及「观众此刻知道什么」。声音靠模型自觉，所以成片只剩配乐铺底。</div>
+      <div class="row"><span class="lab">真因 4</span><b>出图/出片提示词共用一套通用外壳。</b><code>server/remake/adapt.ts</code> 的兜底是 <code>Cinematic … dramatic lighting, high detail</code>，<code>server/remake/service.ts:245</code> 的运镜是 <code>Natural cinematic motion and expression</code>。所有镜头同一个壳 → 画面同质化，冷暖、颗粒、光比、焦段全片一个样，这就是「流水线感」的直接来源。</div>
+      <div class="row"><span class="lab">真因 5</span><b>没有「戏眼」筛选。</b>改编把原著信息平均摊到 6 集，主角的欲望、秘密、代价没被压成一个可演的动作；每一镜都在正确地推进信息，但没有一镜让人害怕。</div>
+    </div>
+
+    <div class="trace">
+      <div class="row"><span class="lab">修法 1</span><b>把类型语法写进改编规范（已落地、已推远端）。</b>新增 <code>skills/opentv-drama-adaptation/references/genre-craft.md</code>：反流水线三原则（一镜一个戏眼 / 信息差先于事件 / 每镜一个非语言细节）+ 恐怖八条铁律（先给手再给脸最后给全貌、声音先行、单一光源、身体性恐惧、日常侵蚀、延迟揭示且观众抢先、每段只允许一次揭示、循环标记要可数）+ 一段一次的呼吸结构 + 景别递进 24→50→85→微距 + 声音克制 + 负面清单（霓虹紫/HDR/对称打光/慢动作/血浆特写）+ 八条「戏门」质检 + 风格包五件事。并由 <code>server/remake/creative-sop.ts</code> 注入编剧/导演/改编建议三处系统提示词，同时把「禁止通用外壳复用超过两镜」「时长服务于戏，不许为压总时长把戏删成大纲」写成硬规则。提交 <code>5a93916</code>。</div>
+      <div class="row"><span class="lab">修法 2</span><b>拿这部戏本身重做一版，不设时长上限。</b>按类型语法重写：一景到底（戏班后台梳妆间 + 一道通前厅的门），10 段 / 26 镜 / 111 秒，恐怖语法用「循环 + 替身 + 傀儡」——观众先于主角知道、后颈一圈针孔、门缝一只眼、挂钟永远三点十七、每晚桌上多一副碗筷、最后她学会笑。<code>storyboard.json</code> 每段六段式 Ref2VA 提示词 + 每镜独有景别/焦段/机位/光位，不再共用一个壳。</div>
+      <div class="row"><span class="lab">顺带修掉</span><b>多参考图被配置卡死。</b>FreeVideo 通道的模型此前没声明 <code>maxReferenceImages</code>，守卫按 1 兜底，第一次开拍直接报「当前视频通道仅支持 1 张参考图」。这等于把「场景 + 三角色」的多主体参考彻底废掉，只能单图出片、人物一致性全靠运气。已把该模型上限改为 4（<code>server/providers/store.ts:3131</code> 的守卫按模型声明放行），多参考图 Ref2VA 才能跑。</div>
+    </div>
+
+    <div class="trace">
+      <div class="row"><span class="lab">验收 · 1</span>第一段《描眉》出片 10.1 秒 / 768×1344。起始帧：一只钨丝灯、霉绿墙皮、竹竿上的空袖红戏服、停摆挂钟、门缝一线冷光——和定场图同一套色板与光位。</div>
+      <p><a href="file:///D:/项目/openTV/assets/shots/d01-0_4.png">→ 打开原图：第一段起始帧</a></p>
+      <div class="row"><span class="lab">验收 · 2</span>第 9 秒的 85mm 特写：焦点落在后颈，一圈针孔旧疤清清楚楚，镜中人虚在背景里。这条就是「先给手、再给脸、观众比主角先看到」的具体执行，而不是靠一句「气氛恐怖」带过。</div>
+      <p><a href="file:///D:/项目/openTV/assets/shots/d01-9.png">→ 打开原图：后颈针孔特写</a></p>
+      <div class="row"><span class="lab">验收 · 3</span>第 05 段《另一个我》（约 00:48）：她蹲下去翻那具身体，自己的手（腕上一圈红勒痕、指甲全红）停在对方半睁的眼上。两张一模一样的脸在同一画面里，靠的是同一条参考图，不是靠运气。</div>
+      <p><a href="file:///D:/项目/openTV/assets/shots/d05-mid.png">→ 打开原图：另一个我</a></p>
+      <div class="row"><span class="lab">验收 · 4</span>收尾第 10 段（约 01:46）：镜框里她还在描眉，身后母亲站着不动、手交叠在围裙上；灯泡冷下来，镜面有灰。全片不给点题旁白，靠这一镜收。</div>
+      <p><a href="file:///D:/项目/openTV/assets/shots/fin-106.png">→ 打开原图：结尾镜中母亲</a></p>
+      <div class="row"><span class="lab">验收 · 5</span>夜戏补拍后的第 09 段《堵门》（约 01:28）：父亲提剪刀立在门口、母亲藏在门框阴影里，屋内只留一只灯泡，地板积水反光。</div>
+      <p><a href="file:///D:/项目/openTV/assets/shots/fin-d09-new.png">→ 打开原图：堵门</a></p>
+      <div class="row"><span class="lab">成片</span><b>114.8 秒 / 768×1344 / 9:16 / 带原声音轨</b>，10 段 26 镜，FreeVideo 本地 H3 逐段出片后拼接，其中第 03、09 段因首版窗光偏亮做了夜戏补拍重出。</div>
+      <p><a href="file:///D:/OpenTVProjects/proj-a7199200/films/红衣替身-恐怖重制/红衣替身-恐怖重制-成片.mp4">→ 打开成片（本机播放）</a></p>
+      <div class="row"><span class="lab">可回改</span>分镜与剧本都在 <code>D:\OpenTVProjects\proj-a7199200\films\红衣替身-恐怖重制\</code>，<code>storyboard.json</code>（每段六段式 Ref2VA 提示词 + 每镜景别/焦段/机位/光位/构图）与 <code>script.json</code>（场次与动作流）改完可直接重新 build；类型语法卡在 <code>D:\项目\openTV\skills\opentv-drama-adaptation\references\genre-craft.md</code>。</div>
+    </div>
+
+    <div class="row"><span class="lab">剩余边界</span>① 多参考图放行后，FreeVideo 是否把 4 张参考全部采纳，仍需逐段抽帧验收，不能只看第一段；② 中文唇形由 H3 原生自动生成，长句口型仍会不准，所以重制版台词压到极短（「水烧好了」「该上妆了」）；③ 循环收束靠画面（镜中多一个不动的人），不加点题旁白；④ 恐怖语法的效果依赖单光源与欠曝，若后续有人把风格句换回 cinematic HDR，会立刻退回流水线感——风格包必须跟着项目走。</div>
+  </section>
+
+  <section>
     <h2>五、待办清单</h2>
     <ul>
       <li>出片实测：<b>已闭环（2026-12-25）</b>——对话栏一句话跑完「出视频 → 拼接成片」，成片 <code>assets/videos/final.mp4</code> 10.39 秒 / 1280×720；当天又把视频主路切到 FreeVideo Agent 接口（更快、分辨率更高），详见「三·补七」「三·补九」。720p 以上在 12G 卡上仍要留意显存峰值。</li>
@@ -1407,7 +1446,7 @@
       <li><b>2026-12-26 20:40 已改完</b>：① 成片请求里「先建空画布」由工具层硬拒（已单测，普通轮次不受影响）；② Free Claude Code 不再连环开网页，根因是本地模型地址对齐守护拿进程表假端口反复重启它（今日 37 次启动 → 37 个标签），现改为只认探测通过的端口 + 控制台热改 + 每小时最多重启 2 次 + 关闭自动开页，详见「三·补十五」。</li>
       <li><b>2026-12-26 22:45 已跑通并成片</b>：「双机甲大战（20秒）」一句话 → 自己挑 <code>dual-mech-duel</code> 预设、自己建 <code>canvas-7-3d47</code>、四段一次过、拼成 20.69 秒 / 9.22 MB 成片，详见「三·补十六」。同轮修掉三处：建画布后不再冻结（重绑定）、起跑画布以本轮新建的优先（防跑老片）、模型被显存让位时由服务端自己汇报（不再出现「未收到最终总结」）。</li>
       <li>下一步可选（等你有空定）：① 编排大脑是否切云端渠道——本地 35B 出片时约 4 token/秒，且起跑后会被让位，长轮次仍慢；② 20 秒快片与 61 秒长片的取舍规则（快验证用 20 秒四段，要连续背景走 8 段长片）；③ 是否把「雨夜天台」写死进每段提示词，让背景更连续。</li>
-      <li><b>2026-12-27 11:05 已加总入口</b>：单页总览顶部新增「〇、服务入口台」12 个按钮（画布台 / 内容生产总台 / FreeVideo / ComfyUI / dsh / Free Claude Code / 管家 / 参考图库 / 换脸 / 镜头分析 / 漫剧 / 股票助手），点一下由管家先探活：在跑就刷新原标签，没跑就拉起再开；页面每 10 秒自己标绿。另加开机项「OpenTV总览」，重启后总览自己回来（复用标签不叠开）。
+      <li><b>2026-12-27 11:05 已加总入口</b>：单页总览顶部新增「〇、服务入口台」12 个按钮（画布台 / 内容生产总台 / FreeVideo / ComfyUI / dsh / Free Claude Code / 管家 / 参考图库 / 换脸 / 镜头分析 / 漫剧 / 股票助手），点一下由管家先探活：在跑就刷新原标签，没跑就拉起再开；页面每 10 秒自己标绿。（2026-12-28 起为防多开，开机自启已改为只留短剧画布台静默守护、不再自动弹本页；需要时手动打开本页即可，按钮与脚本管家同源。）
       <li><b>2026-12-27 已装好并接上画布台</b>：shuohao-skills 七个短剧技能（<code>D:\AI\shuohao-skills</code>，junction 挂进本机技能目录），七个自测全绿、样例 18 门通过并导出 H3 投产包，详见「三·补十七」。「storyboard.json → 画布台出片」桥接已落地：支持 HTTP 预览/建画布、对话栏一句话建图开拍、画布底部「从分镜出片」弹窗，已实测真出片并拼接成片，详见「三·补十九」。</li>
       <li><b>2026-12-27 13:53:59 已用烁皓五层技能独立出作品并接通画布台</b>：原创微短剧《雨夜密钥》跑完大纲(14门)/角色(全过)/美术(全过)/剧本(10门)/分镜(18门)五层质量门，导出 0 缺图 H3 投产包；智能体一次 <code>opentv_film_build</code> 自建 15 节点画布（第 3 段反序 3 张参考图），真出片拼成 34.649 秒成片并支持事后追问查进度，详见「三·补二十」。后续可直接用这套「技能写戏 → 画布台出片」流水线量产；多段正式成片若需更高画质可把段落 <code>resolution</code> 切到 <code>720p</code> 或文戏段切 <code>official</code> 渠道。</li>
       <li><b>2026-12-27 16:40 方案二原生工具 opentv_shuohao_pipeline 端到端跑通并出成片</b>：同原著《雨夜密钥》由 OpenTV 智能体只调 1 次工具自己跑完烁皓五层（独立复核 14/2/1+1/10/18 门全过、上游 31.7s、0 空画布）并自动开拍，两段各约 21 分钟一次成功拼成 28.773s 成片；台词 100% 忠于原著且本地语音识别 4 句全中。期间修复本地 ComfyUI 15 分钟硬编码超时为 45 分钟、设定图 LCS 模糊复用、失败熔断与台词错峰排版。与方案一对比详见「三·补二十一」。</li>
@@ -1421,7 +1460,7 @@
     </ul>
   </section>
 
-  <footer>本页为本地静态 HTML，暗色主题，无外部脚本依赖；双击即可在默认浏览器（Chrome）打开。</footer>
+  <footer>本页为本地静态 HTML，暗色主题，无外部脚本依赖；双击即可在默认浏览器打开（当前默认浏览器为 ego）。</footer>
 </div>
 <script>
 // 服务入口台：先问脚本管家（127.0.0.1:8960）这个服务在不在跑，在跑就刷新原标签，没跑就先拉起。
@@ -1463,6 +1502,7 @@ function refreshPorts() {
       var byId = {};
       (d.services || []).forEach(function (s) { byId[s.id] = s; });
       cards.forEach(function (c) {
+        if (c.getAttribute('data-url')) { c.classList.toggle('up', true); return; }
         var s = byId[c.getAttribute('data-id')];
         c.classList.toggle('up', !!(s && s.running));
         var b = c.querySelector('button');
