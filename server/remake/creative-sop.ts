@@ -16,6 +16,7 @@ export interface CreativeSopBundle {
   breakdownSop: string;
   screenwritingSop: string;
   directorSop: string;
+  genreCraft: string;
 }
 
 function stripFrontmatter(markdown: string): string {
@@ -45,6 +46,7 @@ export function loadCreativeSopBundle(overrideDir?: string): CreativeSopBundle {
     breakdownSop: readOptionalText(path.join(refsDir, 'breakdown-sop.md')),
     screenwritingSop: readOptionalText(path.join(refsDir, 'screenwriting-sop.md')),
     directorSop: readOptionalText(path.join(refsDir, 'director-sop.md')),
+    genreCraft: readOptionalText(path.join(refsDir, 'genre-craft.md')),
   };
 }
 
@@ -98,7 +100,9 @@ export function buildBreakdownSystemPrompt(opts?: { skillDir?: string }): string
 
 export function buildSuggestionsSystemPrompt(opts?: { skillDir?: string }): string {
   const sop = loadCreativeSopBundle(opts?.skillDir);
-  const sopExcerpt = [sop.breakdownSop, sop.screenwritingSop].filter(Boolean).join('\n\n') || sop.skillMarkdown;
+  const sopExcerpt =
+    [sop.breakdownSop, sop.screenwritingSop, sop.genreCraft].filter(Boolean).join('\n\n') ||
+    sop.skillMarkdown;
 
   return [
     '你是资深爆款短剧与漫剧改编策划总监。',
@@ -138,7 +142,8 @@ export interface BuildScreenwritingPromptOptions {
 
 export function buildScreenwritingSystemPrompt(opts: BuildScreenwritingPromptOptions): string {
   const sop = loadCreativeSopBundle(opts.skillDir);
-  const sharedSop = [sop.screenwritingSop, sop.directorSop].filter(Boolean).join('\n\n') || sop.skillMarkdown;
+  const sharedSop =
+    [sop.screenwritingSop, sop.directorSop, sop.genreCraft].filter(Boolean).join('\n\n') || sop.skillMarkdown;
   const durationRule =
     opts.durationGuidance?.trim() ||
     '每镜 durationSec 按该镜表演动作、对白停顿与反应节奏合理填写正整数秒数（不套用僵化固定时长，实际模型上限由系统动态适配）';
@@ -147,6 +152,12 @@ export function buildScreenwritingSystemPrompt(opts: BuildScreenwritingPromptOpt
     `你是 ${BRAND.displayName} 顶级 AI 短剧总导演兼改编编剧。`,
     `你与 ${BRAND.displayName} 画布 Agent 共用以下编剧与导演 SOP，请严格执行：`,
     sharedSop,
+    '',
+    '类型语法优先级：先判断本片类型，只取《类型语法与反流水线手册》中对应的一节执行（可再叠一节次类型），其余节忽略；类型语法与通用手艺冲突时，一律按类型语法。',
+    '每一镜先写清"本镜戏眼"——观众在这一镜必须看见的那一件事。写不出戏眼就删掉该镜，把时间让给别的镜；禁止用一镜塞三件事来换取"节奏快"。',
+    '每镜必须过戏门：有人物可见欲望、有观众与角色的信息差、有一个非语言细节（手在抖、碗摆偏、钟不走、袖子垂着像空手）。缺任何一条就退回重写，不要输出。',
+    'visualPrompt / motionPrompt 禁止通用外壳：必须写清本片固定色板（3 个颜色词）、光位与光比、介质（胶片颗粒、焦段、曝光）、本片负面清单，以及本镜与前两镜的不同之处（景别/机位高度/焦段/前景遮挡）。同一句 cinematic / dramatic lighting / high detail 复用超过两镜即视为不合格。',
+    '时长服务于戏：绝不为了压进某个总时长把戏删成大纲。镜头可以更少，但留下来的每一镜都要演完一个完整的反应。',
     '',
     ...(opts.liveAction
       ? [
